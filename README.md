@@ -152,4 +152,4 @@ MIT License - see LICENSE file for details.
 
 ---
 
-Built for the Saturn hackathon - democratizing financial advice through AI.
+Built for the lets-saturn hackathon - democratizing financial advice through AI.
