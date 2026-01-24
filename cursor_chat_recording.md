@@ -1,4 +1,4 @@
-# Cursor Chat Recording - Saturn Suitability Report Generator
+# Cursor Chat Recording - lets-saturn Suitability Report Generator
 
 ## Session Date: 24 January 2026
 
