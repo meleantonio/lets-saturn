@@ -34,8 +34,10 @@ import {
   Loader2,
   FileText,
   Sparkles,
+  Info,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import { RecommendationSidebar } from '@/components/reports/RecommendationSidebar';
 
 interface Report {
   id: string;
@@ -71,6 +73,7 @@ export default function ReportPage({
   const [editContent, setEditContent] = useState('');
   const [showVersions, setShowVersions] = useState(false);
   const [regeneratingSection, setRegeneratingSection] = useState<string | null>(null);
+  const [sidebarSection, setSidebarSection] = useState<ReportSection | null>(null);
 
   useEffect(() => {
     fetchReport();
@@ -198,9 +201,17 @@ export default function ReportPage({
     }
   };
 
+  const hasReasoningOrCitations = (section: ReportSection) => {
+    return (
+      section.reasoning ||
+      (section.citations && section.citations.length > 0)
+    );
+  };
+
   const renderSection = (sectionId: string, section: ReportSection) => {
     const isEditing = editingSection === sectionId;
     const isRegenerating = regeneratingSection === sectionId;
+    const hasDetails = hasReasoningOrCitations(section);
 
     return (
       <Card key={sectionId} className="mb-4">
@@ -214,9 +225,30 @@ export default function ReportPage({
                   AI Generated
                 </Badge>
               )}
+              {hasDetails && (
+                <Badge 
+                  variant="secondary" 
+                  className="text-xs cursor-pointer hover:bg-secondary/80 transition-colors"
+                  onClick={() => setSidebarSection(section)}
+                >
+                  <Info className="h-3 w-3 mr-1" />
+                  View Reasoning
+                </Badge>
+              )}
             </CardTitle>
             {!isEditing && (
               <div className="flex items-center gap-1">
+                {hasDetails && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setSidebarSection(section)}
+                    title="View reasoning and sources"
+                    className="text-blue-600 hover:text-blue-700 hover:bg-blue-50"
+                  >
+                    <Info className="h-4 w-4" />
+                  </Button>
+                )}
                 <Button
                   variant="ghost"
                   size="sm"
@@ -418,6 +450,25 @@ export default function ReportPage({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Recommendation Reasoning Sidebar */}
+      {sidebarSection && (
+        <>
+          {/* Overlay */}
+          <div 
+            className="fixed inset-0 bg-black/20 z-40"
+            onClick={() => setSidebarSection(null)}
+          />
+          <RecommendationSidebar
+            isOpen={!!sidebarSection}
+            onClose={() => setSidebarSection(null)}
+            sectionTitle={sidebarSection.title}
+            reasoning={sidebarSection.reasoning}
+            citations={sidebarSection.citations}
+            clientId={clientId}
+          />
+        </>
+      )}
     </div>
   );
 }

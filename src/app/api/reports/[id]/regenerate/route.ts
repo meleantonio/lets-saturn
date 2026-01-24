@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { regenerateSection, GenerateReportOptions, ClientData, RecommendationData } from '@/lib/ai/generator';
+import { regenerateSection, GenerateReportOptions, ClientData, RecommendationData, DocumentReference } from '@/lib/ai/generator';
 import { ReportContent } from '@/types';
 
 interface RouteParams {
@@ -29,11 +29,15 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       );
     }
 
-    // Get the report with client data
+    // Get the report with client data and documents
     const report = await prisma.report.findUnique({
       where: { id },
       include: {
-        client: true,
+        client: {
+          include: {
+            documents: true,
+          },
+        },
         versions: {
           orderBy: { version: 'desc' },
           take: 1,
@@ -92,6 +96,16 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       },
     };
 
+    // Prepare document references for source citations
+    const documents: DocumentReference[] = report.client.documents
+      .filter(doc => doc.isParsed && doc.parsedData)
+      .map(doc => ({
+        id: doc.id,
+        filename: doc.filename,
+        category: doc.category,
+        parsedData: doc.parsedData ? JSON.parse(doc.parsedData) : undefined,
+      }));
+
     // Build options for regeneration
     const options: GenerateReportOptions = {
       client: clientData,
@@ -100,6 +114,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       firmName: 'Financial Planning Ltd',
       fcaNumber: '123456',
       meetingDate: new Date().toISOString().split('T')[0],
+      documents,
     };
 
     // Regenerate the section

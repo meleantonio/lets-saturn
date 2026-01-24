@@ -177,3 +177,84 @@ npm run db:reset
 | Text | .txt | Yes (inline) |
 | Markdown | .md | Yes (inline) |
 | Images | .png, .jpg, .jpeg, .gif | Yes (inline) |
+
+---
+
+## Session Date: 24 January 2026 (Part 3)
+
+### Summary
+
+Added two major features to enhance document parsing workflow and recommendation transparency:
+
+1. **Parse All Button** - Batch parse all unparsed documents for a client at once
+2. **Recommendation Reasoning Sidebar** - Clickable hover elements that open a sidebar showing the AI's reasoning and source citations for each recommendation
+
+### Features Implemented
+
+#### 1. Parse All Documents Button
+- Added a "Parse All" button in the client documents tab
+- Only appears when there are unparsed documents
+- Parses all unparsed documents sequentially (to avoid API rate limits)
+- Shows progress and completion message
+- Created new API endpoint `/api/clients/[id]/parse-all`
+
+#### 2. Recommendation Reasoning Sidebar
+Enhanced the report generation and viewing to include:
+
+**New Types:**
+- `SourceCitation` - Links a quote to a specific document with relevance explanation
+- `RecommendationReasoning` - Structured reasoning with factors and their supporting citations
+
+**Generator Updates:**
+- Updated `GenerateReportOptions` to include document references
+- Modified key section generators (recommendation, risk profile, risks & disadvantages, client objectives, relevant circumstances) to ask Claude for structured reasoning and citations
+- Added `parseReasoningResponse()` function to extract JSON reasoning from Claude's response
+
+**New UI Component:**
+- `RecommendationSidebar` - A slide-in sidebar showing:
+  - Summary of the recommendation reasoning
+  - Key factors with expandable details
+  - Source citations with clickable links to documents
+  - Quote highlighting with relevance explanations
+
+**Report Page Updates:**
+- Added "View Reasoning" badges on sections with available reasoning
+- Info button on sections to open the sidebar
+- Semi-transparent overlay when sidebar is open
+- Clickable document links in citations
+
+### Files Created
+
+- `src/app/api/clients/[id]/parse-all/route.ts` - Batch document parsing endpoint
+- `src/components/reports/RecommendationSidebar.tsx` - Reasoning and citations sidebar component
+
+### Files Modified
+
+- `src/types/index.ts` - Added `SourceCitation` and `RecommendationReasoning` types
+- `src/lib/ai/generator.ts` - Enhanced to produce reasoning and citations
+- `src/app/api/reports/route.ts` - Now passes documents to generator
+- `src/app/api/reports/[id]/regenerate/route.ts` - Now includes documents for regeneration
+- `src/app/clients/[id]/page.tsx` - Added Parse All button
+- `src/app/clients/[id]/reports/[reportId]/page.tsx` - Added sidebar integration and View Reasoning buttons
+
+### How It Works
+
+1. **Parsing:** When generating a report or regenerating a section, all parsed client documents are passed to the generator
+2. **AI Generation:** Claude is prompted to provide both the content AND a structured JSON block with reasoning and citations
+3. **Storage:** The reasoning and citations are stored as part of each `ReportSection`
+4. **Display:** Users can click on sections to open a sidebar showing:
+   - Why this recommendation was made
+   - Which factors influenced the decision
+   - Exact quotes from client documents supporting each point
+   - Links to view the original source documents
+
+### User Experience
+
+- Sections with reasoning show a "View Reasoning" badge
+- Clicking the badge or the info icon opens the sidebar
+- The sidebar shows:
+  - A summary of the reasoning
+  - Expandable cards for each factor considered
+  - Citations with quotes and document links
+  - "Why this matters" explanations for each citation
+- Users can click document names to open the original source document

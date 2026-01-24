@@ -1,5 +1,5 @@
 import { sendMessage } from './claude';
-import { ReportContent, ReportSection } from '@/types';
+import { ReportContent, ReportSection, SourceCitation, RecommendationReasoning } from '@/types';
 
 // System prompt for report generation
 const REPORT_SYSTEM_PROMPT = `You are an expert UK financial adviser writing FCA-compliant suitability reports. Your reports must:
@@ -63,6 +63,34 @@ export interface RecommendationData {
   }>;
 }
 
+// Document metadata for source citations
+export interface DocumentReference {
+  id: string;
+  filename: string;
+  category: string;
+  parsedData?: {
+    clientQuotes?: string[];
+    clientObjectives?: Array<{
+      description: string;
+      priority: string;
+      clientQuote?: string;
+    }>;
+    financialFacts?: Array<{
+      category: string;
+      type: string;
+      value: number;
+      notes?: string;
+    }>;
+    riskStatements?: Array<{
+      type: string;
+      statement: string;
+      level?: string;
+    }>;
+    constraints?: string[];
+    summary?: string;
+  };
+}
+
 export interface GenerateReportOptions {
   client: ClientData;
   recommendation: RecommendationData;
@@ -70,13 +98,14 @@ export interface GenerateReportOptions {
   firmName: string;
   fcaNumber: string;
   meetingDate: string;
+  documents?: DocumentReference[]; // Client documents for source citations
 }
 
 /**
  * Generate a complete suitability report
  */
 export async function generateReport(options: GenerateReportOptions): Promise<ReportContent> {
-  const { client, recommendation, adviserName, firmName, fcaNumber, meetingDate } = options;
+  const { client, recommendation, adviserName, firmName, fcaNumber, meetingDate, documents } = options;
 
   // Generate each section in parallel for speed
   const [
@@ -90,12 +119,12 @@ export async function generateReport(options: GenerateReportOptions): Promise<Re
     nextSteps,
   ] = await Promise.all([
     generateExecutiveSummary(client, recommendation, meetingDate),
-    generateClientObjectives(client),
-    generateRelevantCircumstances(client),
-    generateRiskProfile(client),
-    generateRecommendation(client, recommendation),
-    generateCostsAndCharges(recommendation),
-    generateRisksAndDisadvantages(client, recommendation),
+    generateClientObjectives(client, documents),
+    generateRelevantCircumstances(client, documents),
+    generateRiskProfile(client, documents),
+    generateRecommendation(client, recommendation, documents),
+    generateCostsAndCharges(recommendation, documents),
+    generateRisksAndDisadvantages(client, recommendation, documents),
     generateNextSteps(adviserName, firmName),
   ]);
 
@@ -159,7 +188,14 @@ Use markdown formatting. Be concise and client-focused.`;
 /**
  * Generate Client Objectives section
  */
-async function generateClientObjectives(client: ClientData): Promise<ReportSection> {
+async function generateClientObjectives(client: ClientData, documents?: DocumentReference[]): Promise<ReportSection> {
+  const documentContext = documents?.map(doc => ({
+    id: doc.id,
+    name: doc.filename,
+    quotes: doc.parsedData?.clientQuotes || [],
+    objectives: doc.parsedData?.clientObjectives || [],
+  })) || [];
+
   const prompt = `Generate the "Your Financial Objectives" section of a suitability report.
 
 Client Name: ${client.name}
@@ -172,32 +208,57 @@ ${JSON.stringify(client.profile?.clientQuotes || [], null, 2)}
 Constraints mentioned:
 ${JSON.stringify(client.profile?.constraints || [], null, 2)}
 
+Source Documents:
+${JSON.stringify(documentContext, null, 2)}
+
 Write this section to:
 1. State objectives in SMART format (Specific, Measurable, Achievable, Realistic, Time-bound)
 2. Include direct quotes from the client using italics: *"quote here"*
 3. Distinguish between primary and secondary objectives
 4. List any constraints the client mentioned
 
-Use markdown formatting. Preserve the client's actual words where they expressed something important.`;
+Use markdown formatting. Preserve the client's actual words where they expressed something important.
+
+IMPORTANT: Also provide a structured JSON block at the end of your response wrapped in <REASONING_JSON> tags with the following format:
+{
+  "citations": [
+    {
+      "documentId": "document ID",
+      "documentName": "filename",
+      "quote": "Key supporting quote about objectives",
+      "relevance": "Why this quote matters for understanding client objectives"
+    }
+  ]
+}`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 800,
+    maxTokens: 1200,
   });
+
+  const { content, citations } = parseReasoningResponse(response.content);
 
   return {
     id: 'client-objectives',
     title: 'Your Financial Objectives',
-    content: response.content,
+    content,
     aiGenerated: true,
     confidence: 0.85,
+    citations,
+    sourceDocuments: documents?.map(d => d.id),
   };
 }
 
 /**
  * Generate Relevant Circumstances section
  */
-async function generateRelevantCircumstances(client: ClientData): Promise<ReportSection> {
+async function generateRelevantCircumstances(client: ClientData, documents?: DocumentReference[]): Promise<ReportSection> {
+  const documentContext = documents?.map(doc => ({
+    id: doc.id,
+    name: doc.filename,
+    facts: doc.parsedData?.financialFacts || [],
+  })) || [];
+
   const prompt = `Generate the "Relevant Personal & Financial Circumstances" section.
 
 Client Name: ${client.name}
@@ -206,6 +267,9 @@ Date of Birth: ${client.dateOfBirth || 'Not provided'}
 Financial Facts:
 ${JSON.stringify(client.profile?.financialFacts || [], null, 2)}
 
+Source Documents:
+${JSON.stringify(documentContext, null, 2)}
+
 Write a table-format section that:
 1. ONLY includes facts that directly impact this advice
 2. Explains WHY each fact matters (creates audit trail)
@@ -213,32 +277,58 @@ Write a table-format section that:
 
 Format as a markdown table with columns: Factor | Detail | Why It Matters
 
-Be selective - if a fact doesn't influence the recommendation, don't include it.`;
+Be selective - if a fact doesn't influence the recommendation, don't include it.
+
+IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING_JSON> tags:
+{
+  "citations": [
+    {
+      "documentId": "document ID",
+      "documentName": "filename",
+      "quote": "Supporting information",
+      "relevance": "Why this information matters"
+    }
+  ]
+}`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 600,
+    maxTokens: 1000,
   });
+
+  const { content, citations } = parseReasoningResponse(response.content);
 
   return {
     id: 'relevant-circumstances',
     title: 'Relevant Personal & Financial Circumstances',
-    content: response.content,
+    content,
     aiGenerated: true,
     confidence: 0.8,
+    citations,
+    sourceDocuments: documents?.map(d => d.id),
   };
 }
 
 /**
  * Generate Risk Profile section
  */
-async function generateRiskProfile(client: ClientData): Promise<ReportSection> {
+async function generateRiskProfile(client: ClientData, documents?: DocumentReference[]): Promise<ReportSection> {
+  const documentContext = documents?.map(doc => ({
+    id: doc.id,
+    name: doc.filename,
+    riskStatements: doc.parsedData?.riskStatements || [],
+    quotes: doc.parsedData?.clientQuotes || [],
+  })) || [];
+
   const prompt = `Generate the "Your Approach to Investment Risk" section.
 
 Client Name: ${client.name}
 
 Risk Statements from documents:
 ${JSON.stringify(client.profile?.riskStatements || [], null, 2)}
+
+Source Documents:
+${JSON.stringify(documentContext, null, 2)}
 
 Write this section to:
 1. Clearly state the Attitude to Risk (ATR) level
@@ -247,29 +337,76 @@ Write this section to:
 4. RECONCILE ATR and CFL - if they differ, explain that the LOWER one applies
 5. Explain in plain English what this means for investment expectations
 
-Use markdown formatting. ATR and CFL must be treated separately per FCA requirements.`;
+Use markdown formatting. ATR and CFL must be treated separately per FCA requirements.
+
+IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING_JSON> tags:
+{
+  "reasoning": {
+    "summary": "Brief explanation of the risk assessment conclusion",
+    "factors": [
+      {
+        "factor": "Factor name (e.g., 'ATR Score', 'CFL Assessment')",
+        "impact": "How this factor influenced the risk profile",
+        "citations": [
+          {
+            "documentId": "document ID",
+            "documentName": "filename",
+            "quote": "Quote about risk",
+            "relevance": "Why this matters"
+          }
+        ]
+      }
+    ]
+  },
+  "citations": [
+    {
+      "documentId": "document ID",
+      "documentName": "filename",
+      "quote": "Key supporting quote",
+      "relevance": "Why this quote matters"
+    }
+  ]
+}`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 800,
+    maxTokens: 1500,
   });
+
+  const { content, reasoning, citations } = parseReasoningResponse(response.content);
 
   return {
     id: 'risk-profile',
     title: 'Your Approach to Investment Risk',
-    content: response.content,
+    content,
     aiGenerated: true,
     confidence: 0.85,
+    reasoning,
+    citations,
+    sourceDocuments: documents?.map(d => d.id),
   };
 }
 
 /**
- * Generate Recommendation section
+ * Generate Recommendation section with reasoning and citations
  */
 async function generateRecommendation(
   client: ClientData,
-  recommendation: RecommendationData
+  recommendation: RecommendationData,
+  documents?: DocumentReference[]
 ): Promise<ReportSection> {
+  // Build document context for citations
+  const documentContext = documents?.map(doc => ({
+    id: doc.id,
+    name: doc.filename,
+    category: doc.category,
+    quotes: doc.parsedData?.clientQuotes || [],
+    objectives: doc.parsedData?.clientObjectives || [],
+    facts: doc.parsedData?.financialFacts || [],
+    riskStatements: doc.parsedData?.riskStatements || [],
+    constraints: doc.parsedData?.constraints || [],
+  })) || [];
+
   const prompt = `Generate the "My Recommendation" section - the core of the suitability report.
 
 Client: ${client.name}
@@ -289,6 +426,9 @@ Recommendation:
 Existing Products being replaced:
 ${JSON.stringify(recommendation.existingProducts || [], null, 2)}
 
+Source Documents (use these for citations):
+${JSON.stringify(documentContext, null, 2)}
+
 Write this section with:
 1. A clear table of what is being recommended
 2. "Why This Is Suitable For You" subsection with explicit "because" statements linking to client objectives
@@ -296,26 +436,92 @@ Write this section with:
 4. "Why I Selected This Provider/Platform" subsection with client-specific reasons (not generic features)
 5. Risk alignment explanation
 
-Every statement must be traceable to a client fact or objective. No generic product marketing.`;
+Every statement must be traceable to a client fact or objective. No generic product marketing.
+
+IMPORTANT: Also provide a structured JSON block at the end of your response wrapped in <REASONING_JSON> tags with the following format:
+{
+  "reasoning": {
+    "summary": "Brief 1-2 sentence summary of why this recommendation was made",
+    "factors": [
+      {
+        "factor": "Factor name (e.g., 'Client Retirement Goal', 'Risk Profile Match')",
+        "impact": "How this factor influenced the recommendation",
+        "citations": [
+          {
+            "documentId": "document ID from source documents",
+            "documentName": "filename",
+            "quote": "Exact quote from the document supporting this",
+            "relevance": "Why this quote supports this factor"
+          }
+        ]
+      }
+    ]
+  },
+  "citations": [
+    {
+      "documentId": "document ID",
+      "documentName": "filename",
+      "quote": "Key supporting quote",
+      "relevance": "Why this quote matters"
+    }
+  ]
+}`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 1200,
+    maxTokens: 2500,
   });
+
+  // Parse the response to extract reasoning JSON
+  const { content, reasoning, citations } = parseReasoningResponse(response.content);
 
   return {
     id: 'recommendation',
     title: 'My Recommendation',
-    content: response.content,
+    content,
     aiGenerated: true,
     confidence: 0.9,
+    reasoning,
+    citations,
+    sourceDocuments: documents?.map(d => d.id),
   };
+}
+
+/**
+ * Parse Claude's response to extract content and reasoning JSON
+ */
+function parseReasoningResponse(response: string): {
+  content: string;
+  reasoning?: RecommendationReasoning;
+  citations?: SourceCitation[];
+} {
+  // Try to extract reasoning JSON from the response
+  const reasoningMatch = response.match(/<REASONING_JSON>([\s\S]*?)<\/REASONING_JSON>/);
+  
+  let content = response;
+  let reasoning: RecommendationReasoning | undefined;
+  let citations: SourceCitation[] | undefined;
+
+  if (reasoningMatch) {
+    // Remove the JSON block from content
+    content = response.replace(/<REASONING_JSON>[\s\S]*?<\/REASONING_JSON>/, '').trim();
+    
+    try {
+      const parsed = JSON.parse(reasoningMatch[1].trim());
+      reasoning = parsed.reasoning;
+      citations = parsed.citations;
+    } catch (error) {
+      console.error('Failed to parse reasoning JSON:', error);
+    }
+  }
+
+  return { content, reasoning, citations };
 }
 
 /**
  * Generate Costs and Charges section
  */
-async function generateCostsAndCharges(recommendation: RecommendationData): Promise<ReportSection> {
+async function generateCostsAndCharges(recommendation: RecommendationData, documents?: DocumentReference[]): Promise<ReportSection> {
   const charges = recommendation.charges || {};
   const existingProducts = recommendation.existingProducts || [];
 
@@ -351,6 +557,7 @@ Use markdown tables. Be transparent about all costs.`;
     content: response.content,
     aiGenerated: true,
     confidence: 0.95,
+    sourceDocuments: documents?.map(d => d.id),
   };
 }
 
@@ -359,8 +566,16 @@ Use markdown tables. Be transparent about all costs.`;
  */
 async function generateRisksAndDisadvantages(
   client: ClientData,
-  recommendation: RecommendationData
+  recommendation: RecommendationData,
+  documents?: DocumentReference[]
 ): Promise<ReportSection> {
+  const documentContext = documents?.map(doc => ({
+    id: doc.id,
+    name: doc.filename,
+    constraints: doc.parsedData?.constraints || [],
+    facts: doc.parsedData?.financialFacts || [],
+  })) || [];
+
   const prompt = `Generate the "Risks & Potential Disadvantages" section.
 
 Client: ${client.name}
@@ -373,25 +588,55 @@ ${JSON.stringify(recommendation.existingProducts || [], null, 2)}
 Client Circumstances:
 ${JSON.stringify(client.profile?.financialFacts?.slice(0, 5) || [], null, 2)}
 
+Source Documents:
+${JSON.stringify(documentContext, null, 2)}
+
 Generate:
 1. 2-4 risks SPECIFIC to this recommendation (no scattergun warnings)
 2. For each risk: plain English explanation + "How this applies to you" personalized context
 3. If switching: "What You're Giving Up" table with lost features and why still recommending
 4. Brief note on risks NOT highlighted and why they don't apply
 
-CRITICAL: Only include risks relevant to THIS client and THIS recommendation. Generic boilerplate risk warnings are a compliance failure.`;
+CRITICAL: Only include risks relevant to THIS client and THIS recommendation. Generic boilerplate risk warnings are a compliance failure.
+
+IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING_JSON> tags:
+{
+  "reasoning": {
+    "summary": "Brief explanation of why these specific risks were highlighted",
+    "factors": [
+      {
+        "factor": "Risk factor name",
+        "impact": "Why this risk matters for this client",
+        "citations": [
+          {
+            "documentId": "document ID",
+            "documentName": "filename",
+            "quote": "Supporting information",
+            "relevance": "Why this matters"
+          }
+        ]
+      }
+    ]
+  },
+  "citations": []
+}`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 1000,
+    maxTokens: 1500,
   });
+
+  const { content, reasoning, citations } = parseReasoningResponse(response.content);
 
   return {
     id: 'risks-and-disadvantages',
     title: 'Risks & Potential Disadvantages',
-    content: response.content,
+    content,
     aiGenerated: true,
     confidence: 0.85,
+    reasoning,
+    citations,
+    sourceDocuments: documents?.map(d => d.id),
   };
 }
 
@@ -477,23 +722,23 @@ export async function regenerateSection(
   options: GenerateReportOptions,
   additionalContext?: string
 ): Promise<ReportSection> {
-  const { client, recommendation, adviserName, firmName, fcaNumber, meetingDate } = options;
+  const { client, recommendation, adviserName, firmName, fcaNumber, meetingDate, documents } = options;
 
   switch (sectionId) {
     case 'executive-summary':
       return generateExecutiveSummary(client, recommendation, meetingDate);
     case 'client-objectives':
-      return generateClientObjectives(client);
+      return generateClientObjectives(client, documents);
     case 'relevant-circumstances':
-      return generateRelevantCircumstances(client);
+      return generateRelevantCircumstances(client, documents);
     case 'risk-profile':
-      return generateRiskProfile(client);
+      return generateRiskProfile(client, documents);
     case 'recommendation':
-      return generateRecommendation(client, recommendation);
+      return generateRecommendation(client, recommendation, documents);
     case 'costs-and-charges':
-      return generateCostsAndCharges(recommendation);
+      return generateCostsAndCharges(recommendation, documents);
     case 'risks-and-disadvantages':
-      return generateRisksAndDisadvantages(client, recommendation);
+      return generateRisksAndDisadvantages(client, recommendation, documents);
     case 'next-steps':
       return generateNextSteps(adviserName, firmName);
     case 'important-information':

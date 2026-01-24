@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { generateReport, GenerateReportOptions } from '@/lib/ai/generator';
+import { generateReport, GenerateReportOptions, DocumentReference } from '@/lib/ai/generator';
 
 // POST /api/reports - Generate a new report
 export async function POST(request: NextRequest) {
@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Get client with profile
+    // Get client with profile and documents
     const client = await prisma.client.findUnique({
       where: { id: clientId },
       include: { documents: true },
@@ -47,6 +47,16 @@ export async function POST(request: NextRequest) {
     // Parse client profile
     const profile = client.profile ? JSON.parse(client.profile) : {};
 
+    // Prepare document references for source citations
+    const documents: DocumentReference[] = client.documents
+      .filter(doc => doc.isParsed && doc.parsedData)
+      .map(doc => ({
+        id: doc.id,
+        filename: doc.filename,
+        category: doc.category,
+        parsedData: doc.parsedData ? JSON.parse(doc.parsedData) : undefined,
+      }));
+
     // Prepare options for report generation
     const options: GenerateReportOptions = {
       client: {
@@ -63,6 +73,7 @@ export async function POST(request: NextRequest) {
       firmName: firmName || 'Financial Planning Ltd',
       fcaNumber: fcaNumber || '000000',
       meetingDate: meetingDate || new Date().toLocaleDateString('en-GB'),
+      documents,
     };
 
     // Generate the report content

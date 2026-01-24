@@ -84,6 +84,7 @@ export default function ClientDetailPage({ params }: { params: Promise<{ id: str
   const [deleting, setDeleting] = useState(false);
   const [parsingDocId, setParsingDocId] = useState<string | null>(null);
   const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
+  const [parsingAll, setParsingAll] = useState(false);
 
   useEffect(() => {
     fetchClient();
@@ -183,6 +184,36 @@ export default function ClientDetailPage({ params }: { params: Promise<{ id: str
       alert('Failed to delete document');
     } finally {
       setDeletingDocId(null);
+    }
+  };
+
+  const handleParseAll = async () => {
+    if (!client) return;
+    
+    const unparsedCount = client.documents.filter(d => !d.isParsed).length;
+    if (unparsedCount === 0) {
+      alert('All documents are already parsed');
+      return;
+    }
+
+    setParsingAll(true);
+    try {
+      const response = await fetch(`/api/clients/${id}/parse-all`, {
+        method: 'POST',
+      });
+      const result = await response.json();
+      if (result.success) {
+        await fetchClient();
+        alert(result.data.message);
+      } else {
+        console.error('Parse all failed:', result.error);
+        alert(result.error || 'Failed to parse documents');
+      }
+    } catch (error) {
+      console.error('Error parsing all documents:', error);
+      alert('Failed to parse documents');
+    } finally {
+      setParsingAll(false);
     }
   };
 
@@ -352,12 +383,29 @@ export default function ClientDetailPage({ params }: { params: Promise<{ id: str
         <TabsContent value="documents" className="mt-4">
           <div className="flex justify-between items-center mb-4">
             <h3 className="font-semibold">Client Documents</h3>
-            <Link href={`/clients/${id}/documents/upload`}>
-              <Button size="sm">
-                <Upload className="h-4 w-4 mr-2" />
-                Upload Documents
-              </Button>
-            </Link>
+            <div className="flex gap-2">
+              {client.documents.some(d => !d.isParsed) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleParseAll}
+                  disabled={parsingAll}
+                >
+                  {parsingAll ? (
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-4 w-4 mr-2" />
+                  )}
+                  {parsingAll ? 'Parsing...' : 'Parse All'}
+                </Button>
+              )}
+              <Link href={`/clients/${id}/documents/upload`}>
+                <Button size="sm">
+                  <Upload className="h-4 w-4 mr-2" />
+                  Upload Documents
+                </Button>
+              </Link>
+            </div>
           </div>
 
           {client.documents.length === 0 ? (

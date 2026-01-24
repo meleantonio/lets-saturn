@@ -79,6 +79,24 @@ export interface ParsedClientProfile {
   }>;
 }
 
+// Source citation for recommendations
+export interface SourceCitation {
+  documentId: string;
+  documentName: string;
+  quote: string;
+  relevance: string; // Why this quote supports the recommendation
+}
+
+// Reasoning behind a recommendation
+export interface RecommendationReasoning {
+  summary: string; // Brief explanation of the reasoning
+  factors: Array<{
+    factor: string; // What was considered
+    impact: string; // How it influenced the recommendation
+    citations: SourceCitation[];
+  }>;
+}
+
 // Report section structure
 export interface ReportSection {
   id: string;
@@ -89,6 +107,8 @@ export interface ReportSection {
   confidence?: number; // 0-1 confidence score from AI
   lastEditedBy?: string;
   lastEditedAt?: string;
+  reasoning?: RecommendationReasoning; // Detailed reasoning behind this section
+  citations?: SourceCitation[]; // Direct quotes supporting this section
 }
 
 export interface ReportContent {
