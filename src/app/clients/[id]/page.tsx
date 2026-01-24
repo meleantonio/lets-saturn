@@ -1,0 +1,418 @@
+'use client';
+
+import { useState, useEffect, use } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { CLIENT_STATUSES, ClientStatus, DOCUMENT_CATEGORIES, DocumentCategory } from '@/types';
+import {
+  ArrowLeft,
+  Upload,
+  FileText,
+  MoreVertical,
+  Trash2,
+  Edit,
+  Plus,
+  File,
+  Calendar,
+  Mail,
+  Phone,
+  MapPin,
+} from 'lucide-react';
+
+interface Document {
+  id: string;
+  filename: string;
+  fileType: string;
+  category: string;
+  fileSize: number;
+  isParsed: boolean;
+  createdAt: string;
+}
+
+interface Report {
+  id: string;
+  title: string;
+  status: string;
+  currentVersion: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface Client {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  address: string | null;
+  dateOfBirth: string | null;
+  status: string;
+  notes: string | null;
+  documents: Document[];
+  reports: Report[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export default function ClientDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const router = useRouter();
+  const [client, setClient] = useState<Client | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    fetchClient();
+  }, [id]);
+
+  const fetchClient = async () => {
+    try {
+      const response = await fetch(`/api/clients/${id}`);
+      const result = await response.json();
+      if (result.success) {
+        setClient(result.data);
+      }
+    } catch (error) {
+      console.error('Error fetching client:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    setDeleting(true);
+    try {
+      const response = await fetch(`/api/clients/${id}`, { method: 'DELETE' });
+      const result = await response.json();
+      if (result.success) {
+        router.push('/clients');
+      }
+    } catch (error) {
+      console.error('Error deleting client:', error);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleStatusChange = async (newStatus: ClientStatus) => {
+    try {
+      const response = await fetch(`/api/clients/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: newStatus }),
+      });
+      const result = await response.json();
+      if (result.success) {
+        setClient(result.data);
+      }
+    } catch (error) {
+      console.error('Error updating status:', error);
+    }
+  };
+
+  const formatFileSize = (bytes: number) => {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  };
+
+  if (loading) {
+    return (
+      <div className="container mx-auto py-8">
+        <div className="flex items-center justify-center h-64">
+          <div className="text-muted-foreground">Loading client...</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!client) {
+    return (
+      <div className="container mx-auto py-8">
+        <div className="text-center py-16">
+          <h2 className="text-xl font-semibold mb-2">Client not found</h2>
+          <Link href="/clients">
+            <Button variant="outline">Back to Clients</Button>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const status = CLIENT_STATUSES[client.status as ClientStatus] || CLIENT_STATUSES.data_gathering;
+
+  return (
+    <div className="container mx-auto py-8 px-4">
+      {/* Header */}
+      <div className="flex items-center gap-4 mb-6">
+        <Link href="/clients" className="text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="h-5 w-5" />
+        </Link>
+        <div className="flex-1">
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl font-bold">{client.name}</h1>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Badge className={`${status.color} cursor-pointer`}>{status.label}</Badge>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                {Object.entries(CLIENT_STATUSES).map(([key, value]) => (
+                  <DropdownMenuItem
+                    key={key}
+                    onClick={() => handleStatusChange(key as ClientStatus)}
+                  >
+                    {value.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <Link href={`/clients/${id}/edit`}>
+            <Button variant="outline" size="sm">
+              <Edit className="h-4 w-4 mr-2" />
+              Edit
+            </Button>
+          </Link>
+          <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+            <DialogTrigger asChild>
+              <Button variant="outline" size="sm" className="text-red-600 hover:text-red-700">
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Delete Client</DialogTitle>
+                <DialogDescription>
+                  Are you sure you want to delete {client.name}? This will also delete all
+                  associated documents and reports. This action cannot be undone.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setDeleteDialogOpen(false)}>
+                  Cancel
+                </Button>
+                <Button variant="destructive" onClick={handleDelete} disabled={deleting}>
+                  {deleting ? 'Deleting...' : 'Delete'}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </div>
+      </div>
+
+      {/* Client Info Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        <Card>
+          <CardContent className="pt-6">
+            <div className="space-y-2 text-sm">
+              {client.email && (
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <Mail className="h-4 w-4" />
+                  <span>{client.email}</span>
+                </div>
+              )}
+              {client.phone && (
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <Phone className="h-4 w-4" />
+                  <span>{client.phone}</span>
+                </div>
+              )}
+              {client.address && (
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <MapPin className="h-4 w-4" />
+                  <span>{client.address}</span>
+                </div>
+              )}
+              {client.dateOfBirth && (
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <Calendar className="h-4 w-4" />
+                  <span>DOB: {new Date(client.dateOfBirth).toLocaleDateString()}</span>
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="pt-6">
+            <div className="text-center">
+              <div className="text-3xl font-bold">{client.documents.length}</div>
+              <div className="text-sm text-muted-foreground">Documents</div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="pt-6">
+            <div className="text-center">
+              <div className="text-3xl font-bold">{client.reports.length}</div>
+              <div className="text-sm text-muted-foreground">Reports</div>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Notes */}
+      {client.notes && (
+        <Card className="mb-6">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Notes</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-sm whitespace-pre-wrap">{client.notes}</p>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Tabs for Documents and Reports */}
+      <Tabs defaultValue="documents" className="w-full">
+        <TabsList>
+          <TabsTrigger value="documents">Documents ({client.documents.length})</TabsTrigger>
+          <TabsTrigger value="reports">Reports ({client.reports.length})</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="documents" className="mt-4">
+          <div className="flex justify-between items-center mb-4">
+            <h3 className="font-semibold">Client Documents</h3>
+            <Link href={`/clients/${id}/documents/upload`}>
+              <Button size="sm">
+                <Upload className="h-4 w-4 mr-2" />
+                Upload Documents
+              </Button>
+            </Link>
+          </div>
+
+          {client.documents.length === 0 ? (
+            <Card>
+              <CardContent className="py-12 text-center">
+                <File className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
+                <p className="text-muted-foreground mb-4">No documents uploaded yet</p>
+                <Link href={`/clients/${id}/documents/upload`}>
+                  <Button variant="outline">
+                    <Upload className="h-4 w-4 mr-2" />
+                    Upload First Document
+                  </Button>
+                </Link>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="space-y-2">
+              {client.documents.map((doc) => {
+                const category = DOCUMENT_CATEGORIES[doc.category as DocumentCategory];
+                return (
+                  <Card key={doc.id}>
+                    <CardContent className="py-3 flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <File className="h-5 w-5 text-muted-foreground" />
+                        <div>
+                          <div className="font-medium">{doc.filename}</div>
+                          <div className="text-sm text-muted-foreground">
+                            {category?.label || doc.category} • {formatFileSize(doc.fileSize)} •{' '}
+                            {new Date(doc.createdAt).toLocaleDateString()}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {doc.isParsed ? (
+                          <Badge variant="outline" className="text-green-600">
+                            Parsed
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="text-yellow-600">
+                            Pending
+                          </Badge>
+                        )}
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="sm">
+                              <MoreVertical className="h-4 w-4" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent>
+                            <DropdownMenuItem>View</DropdownMenuItem>
+                            <DropdownMenuItem>Parse with AI</DropdownMenuItem>
+                            <DropdownMenuItem className="text-red-600">Delete</DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </TabsContent>
+
+        <TabsContent value="reports" className="mt-4">
+          <div className="flex justify-between items-center mb-4">
+            <h3 className="font-semibold">Suitability Reports</h3>
+            <Link href={`/clients/${id}/reports/new`}>
+              <Button size="sm">
+                <Plus className="h-4 w-4 mr-2" />
+                Generate Report
+              </Button>
+            </Link>
+          </div>
+
+          {client.reports.length === 0 ? (
+            <Card>
+              <CardContent className="py-12 text-center">
+                <FileText className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
+                <p className="text-muted-foreground mb-4">No reports generated yet</p>
+                <Link href={`/clients/${id}/reports/new`}>
+                  <Button variant="outline">
+                    <Plus className="h-4 w-4 mr-2" />
+                    Generate First Report
+                  </Button>
+                </Link>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="space-y-2">
+              {client.reports.map((report) => (
+                <Link key={report.id} href={`/clients/${id}/reports/${report.id}`}>
+                  <Card className="hover:shadow-md transition-shadow cursor-pointer">
+                    <CardContent className="py-3 flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <FileText className="h-5 w-5 text-muted-foreground" />
+                        <div>
+                          <div className="font-medium">{report.title}</div>
+                          <div className="text-sm text-muted-foreground">
+                            Version {report.currentVersion} •{' '}
+                            {new Date(report.updatedAt).toLocaleDateString()}
+                          </div>
+                        </div>
+                      </div>
+                      <Badge variant="outline">{report.status}</Badge>
+                    </CardContent>
+                  </Card>
+                </Link>
+              ))}
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
