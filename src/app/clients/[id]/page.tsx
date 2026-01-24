@@ -36,6 +36,9 @@ import {
   Mail,
   Phone,
   MapPin,
+  ExternalLink,
+  Sparkles,
+  Loader2,
 } from 'lucide-react';
 
 interface Document {
@@ -79,6 +82,8 @@ export default function ClientDetailPage({ params }: { params: Promise<{ id: str
   const [loading, setLoading] = useState(true);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [parsingDocId, setParsingDocId] = useState<string | null>(null);
+  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
 
   useEffect(() => {
     fetchClient();
@@ -126,6 +131,58 @@ export default function ClientDetailPage({ params }: { params: Promise<{ id: str
       }
     } catch (error) {
       console.error('Error updating status:', error);
+    }
+  };
+
+  const handleViewDocument = (docId: string) => {
+    // Open document in new tab
+    window.open(`/api/documents/${docId}/download`, '_blank');
+  };
+
+  const handleParseDocument = async (docId: string) => {
+    setParsingDocId(docId);
+    try {
+      const response = await fetch(`/api/documents/${docId}/parse`, {
+        method: 'POST',
+      });
+      const result = await response.json();
+      if (result.success) {
+        // Refresh client data to show updated parse status
+        await fetchClient();
+      } else {
+        console.error('Parse failed:', result.error);
+        alert(result.error || 'Failed to parse document');
+      }
+    } catch (error) {
+      console.error('Error parsing document:', error);
+      alert('Failed to parse document');
+    } finally {
+      setParsingDocId(null);
+    }
+  };
+
+  const handleDeleteDocument = async (docId: string) => {
+    if (!confirm('Are you sure you want to delete this document?')) {
+      return;
+    }
+    setDeletingDocId(docId);
+    try {
+      const response = await fetch(`/api/documents/${docId}`, {
+        method: 'DELETE',
+      });
+      const result = await response.json();
+      if (result.success) {
+        // Refresh client data
+        await fetchClient();
+      } else {
+        console.error('Delete failed:', result.error);
+        alert(result.error || 'Failed to delete document');
+      }
+    } catch (error) {
+      console.error('Error deleting document:', error);
+      alert('Failed to delete document');
+    } finally {
+      setDeletingDocId(null);
     }
   };
 
@@ -350,9 +407,29 @@ export default function ClientDetailPage({ params }: { params: Promise<{ id: str
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent>
-                            <DropdownMenuItem>View</DropdownMenuItem>
-                            <DropdownMenuItem>Parse with AI</DropdownMenuItem>
-                            <DropdownMenuItem className="text-red-600">Delete</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => handleViewDocument(doc.id)}>
+                              <ExternalLink className="h-4 w-4 mr-2" />
+                              View
+                            </DropdownMenuItem>
+                            <DropdownMenuItem 
+                              onClick={() => handleParseDocument(doc.id)}
+                              disabled={parsingDocId === doc.id}
+                            >
+                              {parsingDocId === doc.id ? (
+                                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-4 w-4 mr-2" />
+                              )}
+                              {parsingDocId === doc.id ? 'Parsing...' : 'Parse with AI'}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem 
+                              className="text-red-600"
+                              onClick={() => handleDeleteDocument(doc.id)}
+                              disabled={deletingDocId === doc.id}
+                            >
+                              <Trash2 className="h-4 w-4 mr-2" />
+                              {deletingDocId === doc.id ? 'Deleting...' : 'Delete'}
+                            </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>

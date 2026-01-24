@@ -70,6 +70,7 @@ export default function ReportPage({
   const [editingSection, setEditingSection] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
   const [showVersions, setShowVersions] = useState(false);
+  const [regeneratingSection, setRegeneratingSection] = useState<string | null>(null);
 
   useEffect(() => {
     fetchReport();
@@ -155,8 +156,51 @@ export default function ReportPage({
     }
   };
 
+  const regenerateSection = async (sectionId: string) => {
+    if (!report) return;
+
+    // Map the display section ID to the API section ID format
+    const sectionIdMap: Record<string, string> = {
+      'executiveSummary': 'executive-summary',
+      'clientObjectives': 'client-objectives',
+      'relevantCircumstances': 'relevant-circumstances',
+      'riskProfile': 'risk-profile',
+      'recommendation': 'recommendation',
+      'costsAndCharges': 'costs-and-charges',
+      'risksAndDisadvantages': 'risks-and-disadvantages',
+      'nextSteps': 'next-steps',
+      'importantInformation': 'important-information',
+    };
+
+    const apiSectionId = sectionIdMap[sectionId] || sectionId;
+    setRegeneratingSection(sectionId);
+
+    try {
+      const response = await fetch(`/api/reports/${reportId}/regenerate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sectionId: apiSectionId,
+        }),
+      });
+
+      const result = await response.json();
+      if (result.success) {
+        await fetchReport();
+      } else {
+        alert(result.error || 'Failed to regenerate section');
+      }
+    } catch (error) {
+      console.error('Error regenerating section:', error);
+      alert('Failed to regenerate section');
+    } finally {
+      setRegeneratingSection(null);
+    }
+  };
+
   const renderSection = (sectionId: string, section: ReportSection) => {
     const isEditing = editingSection === sectionId;
+    const isRegenerating = regeneratingSection === sectionId;
 
     return (
       <Card key={sectionId} className="mb-4">
@@ -172,9 +216,24 @@ export default function ReportPage({
               )}
             </CardTitle>
             {!isEditing && (
-              <Button variant="ghost" size="sm" onClick={() => startEditing(sectionId)}>
-                <Edit className="h-4 w-4" />
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => regenerateSection(sectionId)}
+                  disabled={isRegenerating}
+                  title="Regenerate with AI"
+                >
+                  {isRegenerating ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-4 w-4" />
+                  )}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => startEditing(sectionId)}>
+                  <Edit className="h-4 w-4" />
+                </Button>
+              </div>
             )}
           </div>
         </CardHeader>

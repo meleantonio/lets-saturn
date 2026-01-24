@@ -108,3 +108,72 @@ npm run db:studio
 3. Implement PDF export
 4. Add CRM integrations (Intelliflo, XPLAN)
 5. Build compliance checking automation
+
+---
+
+## Session Date: 24 January 2026 (Part 2)
+
+### Summary
+
+Enhanced the platform with diverse sample documents and improved report generation visibility.
+
+### Enhancements Made
+
+#### 1. Diverse Sample Documents
+Created realistic sample documents in multiple formats for each test client:
+
+| Client | Documents Added |
+|--------|-----------------|
+| Sarah & James Mitchell | PDF (financial statement), DOCX (advice letter), XLSX (pension comparison), PNG (risk profile chart) |
+| Alt Salman | PDF (crypto portfolio), XLSX (tech holdings), MD (investment thesis), PNG (allocation chart) |
+| Margaret Chen | PDF (bereavement checklist), DOCX (widow pension form), XLSX (income needs), PNG (cashflow projection) |
+| Raj & Priya Patel | PDF (NHS pension summary), XLSX (budget planner), DOCX (mortgage statement), PNG (compound growth chart) |
+| Dr. Robert Williams | PDF (tax planning), XLSX (AA taper calculation), DOCX (LTA protection letter), PNG (income sources), XLSX (full asset summary) |
+
+#### 2. Document Viewing/Download
+- Added `/api/documents/[id]/download` endpoint to serve files with proper content-type headers
+- Wired up "View", "Parse with AI", and "Delete" menu items in the client detail page
+- Documents now open in a new tab when clicking "View"
+
+#### 3. Sample Reports Seeded
+- Added pre-generated suitability reports for Sarah & James Mitchell and Dr. Robert Williams
+- Reports contain realistic AI-generated content following FCA COBS 9.4 requirements
+- Users can now see what generated reports look like immediately after seeding
+
+#### 4. Section Regeneration
+- Added `/api/reports/[id]/regenerate` endpoint to regenerate individual report sections
+- Added regenerate button (sparkles icon) next to each section in the report editor
+- Clicking regenerate calls Claude to regenerate that specific section
+
+### New Files Created
+
+- `src/app/api/documents/[id]/download/route.ts` - Document download endpoint
+- `src/app/api/reports/[id]/regenerate/route.ts` - Section regeneration endpoint
+- `scripts/generate-sample-documents.ts` - Script to generate diverse document files
+
+### Dependencies Added
+
+- `pdf-lib` - PDF document generation
+- `docx` - Word document generation  
+- `canvas` - PNG chart generation
+
+### Commands
+
+```bash
+# Generate sample documents manually
+npx tsx scripts/generate-sample-documents.ts
+
+# Reset database with all sample data
+npm run db:reset
+```
+
+### Document Types Now Supported
+
+| Format | Extension | Viewable in Browser |
+|--------|-----------|---------------------|
+| PDF | .pdf | Yes (inline) |
+| Word | .docx, .doc | No (downloads) |
+| Excel | .xlsx, .xls | No (downloads) |
+| Text | .txt | Yes (inline) |
+| Markdown | .md | Yes (inline) |
+| Images | .png, .jpg, .jpeg, .gif | Yes (inline) |
