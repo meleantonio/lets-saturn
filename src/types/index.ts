@@ -97,6 +97,22 @@ export interface RecommendationReasoning {
   }>;
 }
 
+// Sentence-level rationale for transparency
+export interface SentenceRationale {
+  id: string; // Unique identifier for the sentence
+  sentence: string; // The actual sentence text
+  rationale: string; // Explanation of why this sentence was included
+  dataPoints?: string[]; // Key data points that informed this sentence
+  citations?: SourceCitation[]; // Source documents supporting this sentence
+  confidence?: number; // 0-1 confidence score
+}
+
+// Content with sentence-level rationale
+export interface ContentWithRationale {
+  rawContent: string; // The original markdown content
+  sentences: SentenceRationale[]; // Array of sentences with their rationale
+}
+
 // Report section structure
 export interface ReportSection {
   id: string;
@@ -109,6 +125,7 @@ export interface ReportSection {
   lastEditedAt?: string;
   reasoning?: RecommendationReasoning; // Detailed reasoning behind this section
   citations?: SourceCitation[]; // Direct quotes supporting this section
+  sentenceRationales?: SentenceRationale[]; // Per-sentence explanations for transparency
 }
 
 export interface ReportContent {

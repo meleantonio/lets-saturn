@@ -258,3 +258,85 @@ Enhanced the report generation and viewing to include:
   - Citations with quotes and document links
   - "Why this matters" explanations for each citation
 - Users can click document names to open the original source document
+
+---
+
+## Session Date: 24 January 2026 (Part 4)
+
+### Summary
+
+Implemented **sentence-level AI rationale hover feature** that allows users to hover over any sentence in the suitability report and see the AI's reasoning behind that specific statement.
+
+### Feature: Sentence-Level AI Rationale
+
+This feature enhances transparency by showing users exactly why each sentence was written and what data points or considerations influenced it.
+
+#### How It Works
+
+1. **Hover Highlighting**: When users hover over a sentence that has rationale, it becomes highlighted with an amber background
+2. **Click to View**: Clicking on a highlighted sentence opens a sidebar showing the AI's reasoning
+3. **Detailed Rationale**: The sidebar displays:
+   - The selected sentence (quoted)
+   - AI's explanation of why this sentence was included
+   - Key data points that informed the sentence
+   - Confidence level (0-100%)
+   - Source citations if applicable
+
+#### Implementation Details
+
+**New Types Added:**
+- `SentenceRationale` - Contains sentence text, rationale, data points, citations, and confidence
+- `ContentWithRationale` - Wrapper for content with sentence-level explanations
+
+**AI Generator Updates:**
+- Modified prompts for key sections to request per-sentence explanations in the `<REASONING_JSON>` block
+- Updated sections: Executive Summary, Client Objectives, Relevant Circumstances, Risk Profile, Recommendation, Risks & Disadvantages
+- Increased token limits to accommodate the additional rationale output
+
+**New Component:**
+- `SentenceWithRationale` - React component that:
+  - Parses markdown content
+  - Identifies sentences with associated rationale
+  - Renders them as hoverable/clickable elements
+  - Uses fuzzy matching to handle minor text differences
+
+**Updated Components:**
+- `RecommendationSidebar` - Now supports displaying sentence-level rationale with:
+  - Selected sentence display
+  - AI reasoning explanation
+  - Key data points list
+  - Confidence level indicator
+  - Supporting citations
+
+- Report Page (`[reportId]/page.tsx`) - Now uses `SentenceWithRationale` for content rendering
+
+### Files Created
+
+- `src/components/reports/SentenceWithRationale.tsx` - Hoverable sentence rendering component
+
+### Files Modified
+
+- `src/types/index.ts` - Added `SentenceRationale`, `ContentWithRationale`, updated `ReportSection`
+- `src/lib/ai/generator.ts` - Updated prompts and parsing for sentence-level rationale
+- `src/components/reports/RecommendationSidebar.tsx` - Added sentence rationale display
+- `src/app/clients/[id]/reports/[reportId]/page.tsx` - Integrated sentence click handling
+
+### User Experience
+
+1. View any AI-generated report section
+2. Hover over sentences - those with rationale will highlight on hover
+3. Click any highlighted sentence
+4. Sidebar opens showing:
+   - The exact sentence you clicked
+   - Why the AI included this sentence
+   - What data influenced this statement
+   - How confident the AI is in this sentence
+   - Any source documents supporting it
+
+### Benefits
+
+- **Transparency**: Users can understand the AI's decision-making process
+- **Trust**: Seeing the reasoning builds confidence in the generated content
+- **Verification**: Easily identify which client data supports each statement
+- **Editing**: Helps advisers know what to modify or keep
+- **Compliance**: Creates an audit trail for FCA requirements

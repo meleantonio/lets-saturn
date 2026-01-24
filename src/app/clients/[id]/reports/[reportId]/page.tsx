@@ -22,7 +22,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { REPORT_STATUSES, ReportStatus, ReportContent, ReportSection } from '@/types';
+import { REPORT_STATUSES, ReportStatus, ReportContent, ReportSection, SentenceRationale } from '@/types';
 import {
   ArrowLeft,
   Save,
@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { RecommendationSidebar } from '@/components/reports/RecommendationSidebar';
+import { SentenceWithRationale } from '@/components/reports/SentenceWithRationale';
 
 interface Report {
   id: string;
@@ -74,6 +75,7 @@ export default function ReportPage({
   const [showVersions, setShowVersions] = useState(false);
   const [regeneratingSection, setRegeneratingSection] = useState<string | null>(null);
   const [sidebarSection, setSidebarSection] = useState<ReportSection | null>(null);
+  const [selectedSentence, setSelectedSentence] = useState<SentenceRationale | null>(null);
 
   useEffect(() => {
     fetchReport();
@@ -204,8 +206,14 @@ export default function ReportPage({
   const hasReasoningOrCitations = (section: ReportSection) => {
     return (
       section.reasoning ||
-      (section.citations && section.citations.length > 0)
+      (section.citations && section.citations.length > 0) ||
+      (section.sentenceRationales && section.sentenceRationales.length > 0)
     );
+  };
+
+  const handleSentenceClick = (rationale: SentenceRationale, section: ReportSection) => {
+    setSelectedSentence(rationale);
+    setSidebarSection(section);
   };
 
   const renderSection = (sectionId: string, section: ReportSection) => {
@@ -294,9 +302,11 @@ export default function ReportPage({
               </div>
             </div>
           ) : (
-            <div className="prose prose-sm max-w-none dark:prose-invert">
-              <ReactMarkdown>{section.content}</ReactMarkdown>
-            </div>
+            <SentenceWithRationale
+              content={section.content}
+              sentenceRationales={section.sentenceRationales}
+              onSentenceClick={(rationale) => handleSentenceClick(rationale, section)}
+            />
           )}
         </CardContent>
       </Card>
@@ -457,14 +467,21 @@ export default function ReportPage({
           {/* Overlay */}
           <div 
             className="fixed inset-0 bg-black/20 z-40"
-            onClick={() => setSidebarSection(null)}
+            onClick={() => {
+              setSidebarSection(null);
+              setSelectedSentence(null);
+            }}
           />
           <RecommendationSidebar
             isOpen={!!sidebarSection}
-            onClose={() => setSidebarSection(null)}
+            onClose={() => {
+              setSidebarSection(null);
+              setSelectedSentence(null);
+            }}
             sectionTitle={sidebarSection.title}
             reasoning={sidebarSection.reasoning}
             citations={sidebarSection.citations}
+            selectedSentence={selectedSentence}
             clientId={clientId}
           />
         </>

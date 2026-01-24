@@ -1,5 +1,5 @@
 import { sendMessage } from './claude';
-import { ReportContent, ReportSection, SourceCitation, RecommendationReasoning } from '@/types';
+import { ReportContent, ReportSection, SourceCitation, RecommendationReasoning, SentenceRationale } from '@/types';
 
 // System prompt for report generation
 const REPORT_SYSTEM_PROMPT = `You are an expert UK financial adviser writing FCA-compliant suitability reports. Your reports must:
@@ -169,19 +169,37 @@ Write a brief executive summary (max 200 words) that:
 5. Shows total costs as a percentage and amount
 6. Lists clear next steps
 
-Use markdown formatting. Be concise and client-focused.`;
+Use markdown formatting. Be concise and client-focused.
+
+IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING_JSON> tags:
+{
+  "sentenceRationales": [
+    {
+      "id": "unique-id",
+      "sentence": "The exact sentence from your content",
+      "rationale": "Why this was included in the summary",
+      "dataPoints": ["Key data points"],
+      "confidence": 0.9
+    }
+  ]
+}
+
+For sentenceRationales: Include EVERY substantive sentence explaining its purpose.`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 1000,
+    maxTokens: 1500,
   });
+
+  const { content, sentenceRationales } = parseReasoningResponse(response.content);
 
   return {
     id: 'executive-summary',
     title: 'Executive Summary',
-    content: response.content,
+    content,
     aiGenerated: true,
     confidence: 0.9,
+    sentenceRationales,
   };
 }
 
@@ -228,15 +246,26 @@ IMPORTANT: Also provide a structured JSON block at the end of your response wrap
       "quote": "Key supporting quote about objectives",
       "relevance": "Why this quote matters for understanding client objectives"
     }
+  ],
+  "sentenceRationales": [
+    {
+      "id": "unique-id",
+      "sentence": "The exact sentence from your content",
+      "rationale": "Why this sentence was included and what supports it",
+      "dataPoints": ["Key data points"],
+      "confidence": 0.9
+    }
   ]
-}`;
+}
+
+For sentenceRationales: Include EVERY substantive sentence explaining why it was written and what client data supports it.`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 1200,
+    maxTokens: 2000,
   });
 
-  const { content, citations } = parseReasoningResponse(response.content);
+  const { content, citations, sentenceRationales } = parseReasoningResponse(response.content);
 
   return {
     id: 'client-objectives',
@@ -245,6 +274,7 @@ IMPORTANT: Also provide a structured JSON block at the end of your response wrap
     aiGenerated: true,
     confidence: 0.85,
     citations,
+    sentenceRationales,
     sourceDocuments: documents?.map(d => d.id),
   };
 }
@@ -288,15 +318,26 @@ IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING
       "quote": "Supporting information",
       "relevance": "Why this information matters"
     }
+  ],
+  "sentenceRationales": [
+    {
+      "id": "unique-id",
+      "sentence": "The exact sentence from your content",
+      "rationale": "Why this circumstance is relevant to the recommendation",
+      "dataPoints": ["Key data points"],
+      "confidence": 0.9
+    }
   ]
-}`;
+}
+
+For sentenceRationales: Include EVERY substantive sentence explaining why each fact matters.`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 1000,
+    maxTokens: 1800,
   });
 
-  const { content, citations } = parseReasoningResponse(response.content);
+  const { content, citations, sentenceRationales } = parseReasoningResponse(response.content);
 
   return {
     id: 'relevant-circumstances',
@@ -305,6 +346,7 @@ IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING
     aiGenerated: true,
     confidence: 0.8,
     citations,
+    sentenceRationales,
     sourceDocuments: documents?.map(d => d.id),
   };
 }
@@ -365,15 +407,26 @@ IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING
       "quote": "Key supporting quote",
       "relevance": "Why this quote matters"
     }
+  ],
+  "sentenceRationales": [
+    {
+      "id": "unique-id",
+      "sentence": "The exact sentence from your content",
+      "rationale": "Why this sentence was included and what supports it",
+      "dataPoints": ["Key data points"],
+      "confidence": 0.9
+    }
   ]
-}`;
+}
+
+For sentenceRationales: Include EVERY substantive sentence explaining why it was written.`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 1500,
+    maxTokens: 2500,
   });
 
-  const { content, reasoning, citations } = parseReasoningResponse(response.content);
+  const { content, reasoning, citations, sentenceRationales } = parseReasoningResponse(response.content);
 
   return {
     id: 'risk-profile',
@@ -383,6 +436,7 @@ IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING
     confidence: 0.85,
     reasoning,
     citations,
+    sentenceRationales,
     sourceDocuments: documents?.map(d => d.id),
   };
 }
@@ -464,16 +518,35 @@ IMPORTANT: Also provide a structured JSON block at the end of your response wrap
       "quote": "Key supporting quote",
       "relevance": "Why this quote matters"
     }
+  ],
+  "sentenceRationales": [
+    {
+      "id": "unique-id-1",
+      "sentence": "The exact sentence from your content",
+      "rationale": "Clear explanation of why this sentence was included and the reasoning behind it",
+      "dataPoints": ["Key data point 1", "Key data point 2"],
+      "citations": [
+        {
+          "documentId": "document ID if applicable",
+          "documentName": "filename",
+          "quote": "Supporting quote",
+          "relevance": "Why this supports the sentence"
+        }
+      ],
+      "confidence": 0.9
+    }
   ]
-}`;
+}
+
+For sentenceRationales: Include EVERY substantive sentence from your content. Each sentence should have a clear rationale explaining why it was written and what client data or reasoning supports it. This helps users understand the AI's decision-making process.`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 2500,
+    maxTokens: 4000,
   });
 
   // Parse the response to extract reasoning JSON
-  const { content, reasoning, citations } = parseReasoningResponse(response.content);
+  const { content, reasoning, citations, sentenceRationales } = parseReasoningResponse(response.content);
 
   return {
     id: 'recommendation',
@@ -483,6 +556,7 @@ IMPORTANT: Also provide a structured JSON block at the end of your response wrap
     confidence: 0.9,
     reasoning,
     citations,
+    sentenceRationales,
     sourceDocuments: documents?.map(d => d.id),
   };
 }
@@ -494,6 +568,7 @@ function parseReasoningResponse(response: string): {
   content: string;
   reasoning?: RecommendationReasoning;
   citations?: SourceCitation[];
+  sentenceRationales?: SentenceRationale[];
 } {
   // Try to extract reasoning JSON from the response
   const reasoningMatch = response.match(/<REASONING_JSON>([\s\S]*?)<\/REASONING_JSON>/);
@@ -501,6 +576,7 @@ function parseReasoningResponse(response: string): {
   let content = response;
   let reasoning: RecommendationReasoning | undefined;
   let citations: SourceCitation[] | undefined;
+  let sentenceRationales: SentenceRationale[] | undefined;
 
   if (reasoningMatch) {
     // Remove the JSON block from content
@@ -510,12 +586,13 @@ function parseReasoningResponse(response: string): {
       const parsed = JSON.parse(reasoningMatch[1].trim());
       reasoning = parsed.reasoning;
       citations = parsed.citations;
+      sentenceRationales = parsed.sentenceRationales;
     } catch (error) {
       console.error('Failed to parse reasoning JSON:', error);
     }
   }
 
-  return { content, reasoning, citations };
+  return { content, reasoning, citations, sentenceRationales };
 }
 
 /**
@@ -618,15 +695,26 @@ IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING
       }
     ]
   },
-  "citations": []
-}`;
+  "citations": [],
+  "sentenceRationales": [
+    {
+      "id": "unique-id",
+      "sentence": "The exact sentence from your content",
+      "rationale": "Why this risk was mentioned and how it applies to this client",
+      "dataPoints": ["Key data points"],
+      "confidence": 0.9
+    }
+  ]
+}
+
+For sentenceRationales: Include EVERY substantive sentence explaining the risk reasoning.`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 1500,
+    maxTokens: 2500,
   });
 
-  const { content, reasoning, citations } = parseReasoningResponse(response.content);
+  const { content, reasoning, citations, sentenceRationales } = parseReasoningResponse(response.content);
 
   return {
     id: 'risks-and-disadvantages',
@@ -636,6 +724,7 @@ IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING
     confidence: 0.85,
     reasoning,
     citations,
+    sentenceRationales,
     sourceDocuments: documents?.map(d => d.id),
   };
 }
