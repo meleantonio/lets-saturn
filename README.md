@@ -49,14 +49,15 @@ cp .env.example .env
 **Option A: Use Supabase (Recommended)**
 - Create a free Supabase project at [supabase.com](https://supabase.com)
 - Click the "Connect" button in your project dashboard
-- Get both connection strings and update `.env`:
+- Get the pooler connection string and update `.env`:
 ```
 # Transaction pooler (port 6543) - for your app
 DATABASE_URL="postgres://postgres.[PROJECT-REF]:[PASSWORD]@aws-0-[REGION].pooler.supabase.com:6543/postgres?pgbouncer=true"
 
-# Direct connection - for Prisma CLI (migrations)
-DIRECT_URL="postgresql://postgres:[PASSWORD]@db.[PROJECT-REF].supabase.co:5432/postgres"
+# Session pooler (port 5432) - for Prisma CLI (migrations)
+DIRECT_URL="postgres://postgres.[PROJECT-REF]:[PASSWORD]@aws-0-[REGION].pooler.supabase.com:5432/postgres"
 ```
+Note: Both use the pooler host (`pooler.supabase.com`) - this works with IPv4/IPv6 networks.
 
 **Option B: Use local PostgreSQL**
 ```
@@ -143,15 +144,17 @@ lets-saturn/
    - Go to [vercel.com](https://vercel.com)
    - Import your repository
    - Add environment variables:
-     - `DATABASE_URL`: Transaction pooler connection (port 6543)
+     - `DATABASE_URL`: Transaction pooler (port 6543)
        ```
        postgres://postgres.[PROJECT-REF]:[PASSWORD]@aws-0-[REGION].pooler.supabase.com:6543/postgres?pgbouncer=true
        ```
-     - `DIRECT_URL`: Direct database connection (for migrations)
+     - `DIRECT_URL`: Session pooler (port 5432) - same host, different port
        ```
-       postgresql://postgres:[PASSWORD]@db.[PROJECT-REF].supabase.co:5432/postgres
+       postgres://postgres.[PROJECT-REF]:[PASSWORD]@aws-0-[REGION].pooler.supabase.com:5432/postgres
        ```
      - `ANTHROPIC_API_KEY`: Your Claude API key
+   
+   **Important**: Both URLs use `pooler.supabase.com` (not `db.xxx.supabase.co`) for IPv4/IPv6 compatibility.
 
 3. Deploy! The build command will automatically:
    - Generate Prisma client
