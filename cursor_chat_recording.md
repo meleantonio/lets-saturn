@@ -340,3 +340,101 @@ This feature enhances transparency by showing users exactly why each sentence wa
 - **Verification**: Easily identify which client data supports each statement
 - **Editing**: Helps advisers know what to modify or keep
 - **Compliance**: Creates an audit trail for FCA requirements
+
+---
+
+## Session Date: 25 January 2026
+
+### Summary
+
+Implemented **dev build API logging** to print every Claude API call and its full response content to the terminal when running in development mode. This helps developers debug and monitor AI interactions during development.
+
+### Feature: Development API Logging
+
+#### How It Works
+
+1. **Automatic Detection**: Logging is automatically enabled when `NODE_ENV === 'development'`
+2. **Request Logging**: Before each API call, logs the full request including:
+   - Model and configuration (model name, max tokens)
+   - System prompt (if provided)
+   - All messages with their roles and content
+   - Whether the request includes images
+3. **Response Logging**: After each API call, logs the full response including:
+   - Complete response content
+   - Token usage (input/output/total)
+   - Request duration in milliseconds
+4. **Error Logging**: If an API call fails, logs error details with stack trace
+5. **Summary Line**: Quick one-line summary for easy scanning in terminal
+
+#### Implementation Details
+
+**New File Created:**
+- `src/lib/ai/dev-logger.ts` - Comprehensive logging utility with:
+  - `logApiRequest()` - Logs full API request details
+  - `logApiResponse()` - Logs full API response details
+  - `logApiError()` - Logs API errors with stack traces
+  - `logApiSummary()` - Quick one-line summary for scanning
+  - Color-coded terminal output for readability
+  - Automatic truncation of very long content
+  - Image content replaced with placeholder (to avoid massive base64 output)
+
+**Files Modified:**
+- `src/lib/ai/claude.ts` - Updated both API functions:
+  - `sendMessage()` - Now logs request, response, and errors
+  - `sendMessageWithImage()` - Now logs request, response, and errors (with image data replaced by size indicator)
+
+#### Terminal Output Format
+
+```
+================================================================================
+🤖 CLAUDE API REQUEST
+================================================================================
+Timestamp: 2026-01-25T10:30:00.000Z
+
+📋 Configuration:
+  Model: claude-sonnet-4-20250514
+  Max Tokens: 4096
+  Has Image: No
+
+📝 System Prompt:
+------------------------------------------------------------
+You are an expert UK financial adviser...
+------------------------------------------------------------
+
+💬 Messages:
+------------------------------------------------------------
+  [0] Role: user
+  Content:
+    Generate the Executive Summary section...
+------------------------------------------------------------
+
+================================================================================
+✅ CLAUDE API RESPONSE
+================================================================================
+Timestamp: 2026-01-25T10:30:02.500Z
+
+📊 Usage Statistics:
+  Input Tokens: 1,234
+  Output Tokens: 567
+  Total Tokens: 1,801
+  Duration: 2500ms (2.50s)
+
+📤 Response Content:
+------------------------------------------------------------
+Dear Sarah and James,
+
+Following our meeting on...
+------------------------------------------------------------
+
+================================================================================
+
+[2026-01-25T10:30:02.500Z] sendMessage | Model: claude-sonnet-4-20250514 | Tokens: 1,801 (1234→567) | 2.50s
+```
+
+### Benefits
+
+- **Debugging**: Easily see what's being sent to Claude and what comes back
+- **Performance Monitoring**: Track token usage and response times
+- **Development Visibility**: Understand AI behavior during development
+- **Error Diagnosis**: Full error details when API calls fail
+- **Zero Production Impact**: Only runs in development mode
