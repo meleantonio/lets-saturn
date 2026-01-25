@@ -22,7 +22,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { REPORT_STATUSES, ReportStatus, ReportContent, ReportSection, SentenceRationale } from '@/types';
+import { REPORT_STATUSES, ReportStatus, ReportContent, ReportSection, SentenceRationale, ComplianceResult } from '@/types';
 import {
   ArrowLeft,
   Save,
@@ -35,10 +35,15 @@ import {
   FileText,
   Sparkles,
   Info,
+  Shield,
+  AlertTriangle,
+  AlertCircle,
+  CheckCircle,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { RecommendationSidebar } from '@/components/reports/RecommendationSidebar';
 import { SentenceWithRationale } from '@/components/reports/SentenceWithRationale';
+import { ComplianceSidebar } from '@/components/reports/ComplianceSidebar';
 
 interface Report {
   id: string;
@@ -76,6 +81,12 @@ export default function ReportPage({
   const [regeneratingSection, setRegeneratingSection] = useState<string | null>(null);
   const [sidebarSection, setSidebarSection] = useState<ReportSection | null>(null);
   const [selectedSentence, setSelectedSentence] = useState<SentenceRationale | null>(null);
+  
+  // Compliance checking state
+  const [complianceResult, setComplianceResult] = useState<ComplianceResult | null>(null);
+  const [complianceLoading, setComplianceLoading] = useState(false);
+  const [showComplianceSidebar, setShowComplianceSidebar] = useState(false);
+  const [selectedComplianceSection, setSelectedComplianceSection] = useState<string | null>(null);
 
   useEffect(() => {
     fetchReport();
@@ -216,13 +227,79 @@ export default function ReportPage({
     setSidebarSection(section);
   };
 
+  // Run compliance check
+  const runComplianceCheck = async () => {
+    setComplianceLoading(true);
+    setShowComplianceSidebar(true);
+    setSidebarSection(null); // Close reasoning sidebar if open
+    
+    try {
+      const response = await fetch(`/api/reports/${reportId}/compliance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      
+      const result = await response.json();
+      if (result.success) {
+        setComplianceResult(result.data);
+      } else {
+        alert(result.error || 'Failed to run compliance check');
+      }
+    } catch (error) {
+      console.error('Error running compliance check:', error);
+      alert('Failed to run compliance check');
+    } finally {
+      setComplianceLoading(false);
+    }
+  };
+
+  // Handle section selection from compliance sidebar
+  const handleComplianceSectionSelect = (sectionId: string) => {
+    setSelectedComplianceSection(sectionId);
+    // Scroll to the section in the report
+    const element = document.getElementById(`section-${sectionId}`);
+    if (element) {
+      element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  // Get compliance status icon for a section
+  const getSectionComplianceStatus = (sectionId: string) => {
+    if (!complianceResult) return null;
+    const sectionResult = complianceResult.sections.find(s => s.sectionId === sectionId);
+    if (!sectionResult) return null;
+    
+    const criticalCount = sectionResult.issues.filter(i => i.severity === 'critical').length;
+    const warningCount = sectionResult.issues.filter(i => i.severity === 'warning').length;
+    
+    if (criticalCount > 0) {
+      return { icon: AlertTriangle, color: 'text-red-500', count: criticalCount };
+    }
+    if (warningCount > 0) {
+      return { icon: AlertCircle, color: 'text-yellow-500', count: warningCount };
+    }
+    if (sectionResult.issues.length > 0) {
+      return { icon: Info, color: 'text-blue-500', count: sectionResult.issues.length };
+    }
+    return { icon: CheckCircle, color: 'text-green-500', count: 0 };
+  };
+
   const renderSection = (sectionId: string, section: ReportSection) => {
     const isEditing = editingSection === sectionId;
     const isRegenerating = regeneratingSection === sectionId;
     const hasDetails = hasReasoningOrCitations(section);
+    const complianceStatus = getSectionComplianceStatus(sectionId);
 
     return (
-      <Card key={sectionId} className="mb-4">
+      <Card 
+        key={sectionId} 
+        id={`section-${sectionId}`}
+        className={`mb-4 transition-all ${
+          selectedComplianceSection === sectionId 
+            ? 'ring-2 ring-blue-500 ring-offset-2' 
+            : ''
+        }`}
+      >
         <CardHeader className="pb-2">
           <div className="flex items-center justify-between">
             <CardTitle className="text-lg flex items-center gap-2">
@@ -237,10 +314,29 @@ export default function ReportPage({
                 <Badge 
                   variant="secondary" 
                   className="text-xs cursor-pointer hover:bg-secondary/80 transition-colors"
-                  onClick={() => setSidebarSection(section)}
+                  onClick={() => {
+                    setShowComplianceSidebar(false);
+                    setSidebarSection(section);
+                  }}
                 >
                   <Info className="h-3 w-3 mr-1" />
                   View Reasoning
+                </Badge>
+              )}
+              {/* Compliance status indicator */}
+              {complianceStatus && (
+                <Badge 
+                  variant="outline" 
+                  className={`text-xs cursor-pointer hover:bg-secondary/80 transition-colors ${complianceStatus.color}`}
+                  onClick={() => {
+                    setSidebarSection(null);
+                    setShowComplianceSidebar(true);
+                    setSelectedComplianceSection(sectionId);
+                  }}
+                  title={`${complianceStatus.count} compliance issue(s)`}
+                >
+                  <complianceStatus.icon className="h-3 w-3 mr-1" />
+                  {complianceStatus.count > 0 ? complianceStatus.count : 'Pass'}
                 </Badge>
               )}
             </CardTitle>
@@ -347,8 +443,10 @@ export default function ReportPage({
       ].filter(([, section]) => section) as Array<[string, ReportSection]>
     : [];
 
+  const sidebarOpen = sidebarSection || showComplianceSidebar;
+
   return (
-    <div className={`container mx-auto py-8 px-4 transition-all duration-300 ${sidebarSection ? 'pr-[470px]' : ''}`}>
+    <div className={`container mx-auto py-8 px-4 transition-all duration-300 ${sidebarOpen ? 'pr-[500px]' : ''}`}>
       {/* Header */}
       <div className="flex items-center gap-4 mb-6">
         <Link
@@ -384,10 +482,42 @@ export default function ReportPage({
             For {report.client.name} • Version {report.currentVersion}
           </p>
         </div>
-        <Button variant="outline" onClick={() => setShowVersions(true)}>
-          <History className="h-4 w-4 mr-2" />
-          History ({report.versions.length})
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button 
+            variant={complianceResult ? 'outline' : 'default'}
+            onClick={runComplianceCheck}
+            disabled={complianceLoading}
+            className={complianceResult ? '' : 'bg-blue-600 hover:bg-blue-700'}
+          >
+            {complianceLoading ? (
+              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+            ) : (
+              <Shield className="h-4 w-4 mr-2" />
+            )}
+            {complianceResult ? 'Re-check Compliance' : 'Check Compliance'}
+          </Button>
+          {complianceResult && !showComplianceSidebar && (
+            <Button 
+              variant="outline" 
+              onClick={() => {
+                setSidebarSection(null);
+                setShowComplianceSidebar(true);
+              }}
+            >
+              <Shield className="h-4 w-4 mr-2" />
+              View Results
+              {complianceResult.totalIssues.critical > 0 && (
+                <Badge className="ml-2 bg-red-100 text-red-800">
+                  {complianceResult.totalIssues.critical}
+                </Badge>
+              )}
+            </Button>
+          )}
+          <Button variant="outline" onClick={() => setShowVersions(true)}>
+            <History className="h-4 w-4 mr-2" />
+            History ({report.versions.length})
+          </Button>
+        </div>
       </div>
 
       {/* Report Content */}
@@ -476,6 +606,19 @@ export default function ReportPage({
           clientId={clientId}
         />
       )}
+
+      {/* Compliance Sidebar */}
+      <ComplianceSidebar
+        isOpen={showComplianceSidebar}
+        onClose={() => {
+          setShowComplianceSidebar(false);
+          setSelectedComplianceSection(null);
+        }}
+        complianceResult={complianceResult}
+        loading={complianceLoading}
+        selectedSectionId={selectedComplianceSection}
+        onSectionSelect={handleComplianceSectionSelect}
+      />
     </div>
   );
 }
