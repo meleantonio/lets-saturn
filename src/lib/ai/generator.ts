@@ -1,18 +1,53 @@
 import { sendMessage, sendMessageWithThinking, CLAUDE_OPUS } from './claude';
 import { ReportContent, ReportSection, SourceCitation, RecommendationReasoning, SentenceRationale } from '@/types';
+import { loadSystemPrompt } from './prompts';
 
-// System prompt for report generation
-const REPORT_SYSTEM_PROMPT = `You are an expert UK financial adviser writing FCA-compliant suitability reports. Your reports must:
+// Load system prompts from markdown files
+const REPORT_SYSTEM_PROMPT = loadSystemPrompt('report-generation');
 
-1. Be CLIENT-SPECIFIC - every recommendation must have explicit "because" reasoning linked to this specific client's objectives
-2. Use the CLIENT'S OWN WORDS where they expressed priorities or concerns
-3. Be CONCISE - follow the principle that "if there is one reason for a recommendation, one reason is enough"
-4. Distinguish between Attitude to Risk (ATR) and Capacity for Loss (CFL) - always use the lower of the two
-5. Include ONLY risks relevant to this specific recommendation - no scattergun warnings
-6. Follow COBS 9.4.7 requirements: explain why the recommendation is suitable, specify client demands/needs, and explain disadvantages
+// Helper to build REASONING_JSON instructions for prompts
+const REASONING_JSON_INSTRUCTIONS = `
 
-Write in clear, professional English that a client can understand. Avoid jargon where possible.
-The report should be defensible to the FCA and Financial Ombudsman Service.`;
+---
+
+## Reasoning JSON Requirements
+
+IMPORTANT: Also provide a structured JSON block at the end of your response wrapped in \`<REASONING_JSON>\` tags with the following format:
+
+\`\`\`json
+{
+  "reasoning": {
+    "summary": "Brief explanation of why this section was structured this way",
+    "factors": [
+      {
+        "factor": "Factor name",
+        "impact": "How this factor influenced the content",
+        "citations": []
+      }
+    ]
+  },
+  "citations": [],
+  "sentenceRationales": [
+    {
+      "id": "unique-id",
+      "sentence": "The exact sentence from your content",
+      "rationale": "Why this sentence was included and what supports it",
+      "dataPoints": ["Key data points"],
+      "confidence": 0.9
+    }
+  ]
+}
+\`\`\`
+
+For sentenceRationales, you MUST include rationale for:
+1. Any statement making a specific recommendation
+2. Any assessment of risk (ATR or CFL)
+3. Any statement about costs or charges
+4. Any statement about risks or disadvantages
+5. Any "because" statement linking to client objectives
+6. Any statement citing client circumstances
+
+Include EVERY substantive sentence explaining its purpose and what client data supports it.`;
 
 // Interface for client data passed to generator
 export interface ClientData {
@@ -130,17 +165,8 @@ export interface SuggestedRecommendation {
   };
 }
 
-// System prompt for recommendation suggestion
-const SUGGESTION_SYSTEM_PROMPT = `You are an expert UK financial adviser analyzing client data to suggest appropriate recommendations. Your suggestions must be:
-
-1. Based ONLY on the available client data - never make assumptions
-2. Conservative where data is incomplete - acknowledge uncertainty
-3. FCA-compliant - consider suitability requirements from COBS 9.4
-4. Client-focused - match products to stated objectives and circumstances
-
-You will analyze client objectives, financial facts, risk profile, and constraints to suggest appropriate products, providers, and investment strategies.
-
-Always provide clear reasoning for each suggestion, citing specific client data that supports it.`;
+// Load suggestion system prompt from markdown file
+const SUGGESTION_SYSTEM_PROMPT = loadSystemPrompt('recommendation-suggestion');
 
 /**
  * Analyze client data and suggest a recommendation
@@ -644,19 +670,25 @@ Write a concise executive summary (max 250 words) that:
 5. Shows total costs
 6. Lists clear next steps
 
-Use markdown formatting. Focus on clarity and client understanding.`;
+Use markdown formatting. Focus on clarity and client understanding.
+${REASONING_JSON_INSTRUCTIONS}`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 1500,
+    maxTokens: 2500,
   });
+
+  const { content, reasoning, citations, sentenceRationales } = parseReasoningResponse(response.content);
 
   return {
     id: 'executive-summary',
     title: 'Executive Summary',
-    content: response.content,
+    content,
     aiGenerated: true,
     confidence: analysis.confidence,
+    reasoning,
+    citations,
+    sentenceRationales,
   };
 }
 
@@ -689,19 +721,25 @@ Write this section to:
 4. Include a CFL factors table
 5. Explain what this means for investment expectations
 
-Use markdown formatting. Be clear and educational.`;
+Use markdown formatting. Be clear and educational.
+${REASONING_JSON_INSTRUCTIONS}`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 2000,
+    maxTokens: 3000,
   });
+
+  const { content, reasoning, citations, sentenceRationales } = parseReasoningResponse(response.content);
 
   return {
     id: 'risk-profile',
     title: 'Your Approach to Investment Risk',
-    content: response.content,
+    content,
     aiGenerated: true,
     confidence: analysis.confidence,
+    reasoning,
+    citations,
+    sentenceRationales,
     sourceDocuments: documents?.map(d => d.id),
   };
 }
@@ -744,19 +782,25 @@ Write this section with:
 4. Explain how the recommendations work together as a strategy
 
 Every statement must link to specific client objectives or circumstances.
-Use markdown formatting with clear headings for each recommendation.`;
+Use markdown formatting with clear headings for each recommendation.
+${REASONING_JSON_INSTRUCTIONS}`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 5000,
+    maxTokens: 6000,
   });
+
+  const { content, reasoning, citations, sentenceRationales } = parseReasoningResponse(response.content);
 
   return {
     id: 'recommendation',
     title: 'My Recommendation',
-    content: response.content,
+    content,
     aiGenerated: true,
     confidence: analysis.confidence,
+    reasoning,
+    citations,
+    sentenceRationales,
     sourceDocuments: documents?.map(d => d.id),
   };
 }
@@ -786,19 +830,25 @@ Generate:
 4. "Impact of Charges" section showing projected effect over time
 5. Brief explanation of what the adviser charge covers
 
-Use markdown tables. Be transparent about all costs.`;
+Use markdown tables. Be transparent about all costs.
+${REASONING_JSON_INSTRUCTIONS}`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 1500,
+    maxTokens: 2500,
   });
+
+  const { content, reasoning, citations, sentenceRationales } = parseReasoningResponse(response.content);
 
   return {
     id: 'costs-and-charges',
     title: 'Costs & Charges Summary',
-    content: response.content,
+    content,
     aiGenerated: true,
     confidence: analysis.confidence,
+    reasoning,
+    citations,
+    sentenceRationales,
     sourceDocuments: documents?.map(d => d.id),
   };
 }
@@ -838,19 +888,25 @@ Generate:
 CRITICAL: Only include risks SPECIFIC to this client and these recommendations.
 No generic boilerplate warnings.
 
-Use markdown formatting.`;
+Use markdown formatting.
+${REASONING_JSON_INSTRUCTIONS}`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 2000,
+    maxTokens: 3000,
   });
+
+  const { content, reasoning, citations, sentenceRationales } = parseReasoningResponse(response.content);
 
   return {
     id: 'risks-and-disadvantages',
     title: 'Risks & Potential Disadvantages',
-    content: response.content,
+    content,
     aiGenerated: true,
     confidence: analysis.confidence,
+    reasoning,
+    citations,
+    sentenceRationales,
     sourceDocuments: documents?.map(d => d.id),
   };
 }
@@ -1364,19 +1420,25 @@ Generate:
 3. "Impact of Charges" section showing projected effect over time
 4. Brief explanation of what the adviser charge covers
 
-Use markdown tables. Be transparent about all costs.`;
+Use markdown tables. Be transparent about all costs.
+${REASONING_JSON_INSTRUCTIONS}`;
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
-    maxTokens: 800,
+    maxTokens: 2000,
   });
+
+  const { content, reasoning, citations, sentenceRationales } = parseReasoningResponse(response.content);
 
   return {
     id: 'costs-and-charges',
     title: 'Costs & Charges Summary',
-    content: response.content,
+    content,
     aiGenerated: true,
     confidence: 0.95,
+    reasoning,
+    citations,
+    sentenceRationales,
     sourceDocuments: documents?.map(d => d.id),
   };
 }

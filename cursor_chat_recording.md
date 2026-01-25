@@ -734,3 +734,114 @@ interface ComprehensiveAnalysis {
 5. Report is generated with all sections
 6. User is redirected directly to the report viewer
 7. User can review, edit, and approve the report
+
+---
+
+## Session Date: 25 January 2026 (Part 3)
+
+### Enhancement: Reasoning Buttons in All Sections + Prompts Organization
+
+#### Problem
+1. Reasoning buttons only appeared in some report sections, not all
+2. Sentence highlighting/clicking for justification was only available for some sentences
+3. All AI prompts were hardcoded inline in the source code, making them difficult to manage
+
+#### Solution
+
+##### 1. Created `/prompts` Folder Structure
+Organized all AI prompts into a dedicated folder with clear categorization:
+
+```
+/prompts/
+├── system/
+│   ├── report-generation.md       # Main report generation system prompt
+│   ├── recommendation-suggestion.md  # Suggestion system prompt
+│   └── document-parsing.md        # Document parsing system prompt
+├── sections/
+│   ├── executive-summary.md
+│   ├── client-objectives.md
+│   ├── relevant-circumstances.md
+│   ├── risk-profile.md
+│   ├── recommendation.md
+│   ├── costs-and-charges.md
+│   └── risks-and-disadvantages.md
+├── analysis/
+│   ├── comprehensive-analysis.md
+│   └── suggest-recommendation.md
+└── parsing/
+    ├── image-extraction.md
+    ├── fact-find.md
+    ├── meeting-notes.md
+    ├── statement.md
+    ├── financial-model.md
+    ├── risk-assessment.md
+    ├── research.md
+    └── general-parsing.md
+```
+
+##### 2. Created Prompt Loading Utility
+New file `src/lib/ai/prompts.ts` provides:
+- `loadPrompt(category, name)` - Load any prompt from markdown file
+- `loadSystemPrompt(name)` - Load system prompts
+- `loadSectionPrompt(name)` - Load section generation prompts
+- `loadParsingPrompt(name)` - Load parsing prompts
+- `fillPromptTemplate(template, data)` - Template variable replacement
+- Prompt caching to avoid repeated file reads
+
+##### 3. Updated All WithAnalysis Functions
+Added `<REASONING_JSON>` block requests to ALL section generation functions:
+- `generateExecutiveSummaryWithAnalysis()`
+- `generateRiskProfileWithAnalysis()`
+- `generateRecommendationWithAnalysis()`
+- `generateCostsAndChargesWithAnalysis()`
+- `generateRisksWithAnalysis()`
+- `generateCostsAndCharges()` (standard version)
+
+Each function now:
+- Includes reasoning instructions in the prompt
+- Parses the response using `parseReasoningResponse()`
+- Returns `reasoning`, `citations`, and `sentenceRationales` data
+
+##### 4. Enhanced Sentence Rationale Requirements
+Each section prompt now explicitly requests rationale for FCA-required justifications:
+- Any statement making a specific recommendation
+- Any assessment of risk (ATR or CFL)
+- Any statement about costs or charges
+- Any statement about risks or disadvantages
+- Any "because" statement linking to client objectives
+- Any statement citing client circumstances
+
+### Files Created
+- `prompts/system/report-generation.md`
+- `prompts/system/recommendation-suggestion.md`
+- `prompts/system/document-parsing.md`
+- `prompts/sections/executive-summary.md`
+- `prompts/sections/client-objectives.md`
+- `prompts/sections/relevant-circumstances.md`
+- `prompts/sections/risk-profile.md`
+- `prompts/sections/recommendation.md`
+- `prompts/sections/costs-and-charges.md`
+- `prompts/sections/risks-and-disadvantages.md`
+- `prompts/analysis/comprehensive-analysis.md`
+- `prompts/analysis/suggest-recommendation.md`
+- `prompts/parsing/image-extraction.md`
+- `prompts/parsing/fact-find.md`
+- `prompts/parsing/meeting-notes.md`
+- `prompts/parsing/statement.md`
+- `prompts/parsing/financial-model.md`
+- `prompts/parsing/risk-assessment.md`
+- `prompts/parsing/research.md`
+- `prompts/parsing/general-parsing.md`
+- `src/lib/ai/prompts.ts`
+
+### Files Modified
+- `src/lib/ai/generator.ts` - Added reasoning to all WithAnalysis functions, uses loadSystemPrompt()
+- `src/lib/ai/parser.ts` - Uses loadSystemPrompt() and loadParsingPrompt()
+
+### Benefits
+- **All sections now have reasoning**: Every AI-generated section includes reasoning data
+- **Comprehensive sentence highlighting**: Users can click any justifiable sentence to see rationale
+- **Maintainable prompts**: Prompts are in markdown files, easy to review and update
+- **Version control**: Prompt changes are visible in git history
+- **Separation of concerns**: Prompts separate from code logic
+- **FCA compliance**: Complete audit trail for all AI-generated content

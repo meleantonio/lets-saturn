@@ -1,6 +1,7 @@
 import { sendMessage, sendMessageWithImage } from './claude';
 import { readFile } from 'fs/promises';
 import { join } from 'path';
+import { loadSystemPrompt, loadParsingPrompt } from './prompts';
 
 // Structured data extraction schema
 export interface ParsedDocumentData {
@@ -42,18 +43,30 @@ export interface ParsedDocumentData {
   rawExtractedText?: string;
 }
 
-const PARSING_SYSTEM_PROMPT = `You are an expert financial document parser for UK financial advisers. Your job is to extract structured information from client documents that will be used to generate FCA-compliant suitability reports.
+// Load system prompt from markdown file
+const PARSING_SYSTEM_PROMPT = loadSystemPrompt('document-parsing');
 
-Key extraction priorities:
-1. Client objectives - capture exact quotes where possible, convert vague goals to SMART format
-2. Financial facts - income, assets, liabilities with specific amounts and providers
-3. Risk profile information - attitude to risk (ATR) scores/levels and capacity for loss (CFL) assessments
-4. Important dates - retirement targets, time horizons, key life events
-5. Constraints or concerns the client has mentioned
-
-Always preserve the client's actual words when they express something important. This is crucial for regulatory compliance.
-
-Return your response as valid JSON matching the requested schema. Be thorough but focus on information relevant to financial advice.`;
+// Load category-specific prompts from markdown files
+function getCategoryPrompt(category: string): string {
+  const categoryToFile: Record<string, string> = {
+    'fact_find': 'fact-find',
+    'meeting_notes': 'meeting-notes',
+    'statement': 'statement',
+    'financial_model': 'financial-model',
+    'risk_assessment': 'risk-assessment',
+    'research': 'research',
+  };
+  
+  const fileName = categoryToFile[category];
+  if (fileName) {
+    try {
+      return loadParsingPrompt(fileName);
+    } catch {
+      return 'Extract all relevant financial information.';
+    }
+  }
+  return 'Extract all relevant financial information.';
+}
 
 /**
  * Extract text content from a file based on its type
@@ -175,51 +188,8 @@ After extracting the text, provide a structured analysis in the following JSON f
     textContent = await extractTextFromFile(filePath, fileType);
   }
 
-  // Construct the parsing prompt based on document category
-  const categoryPrompts: Record<string, string> = {
-    fact_find: `This is a fact-find/KYC document. Focus on extracting:
-- Personal details (name, DOB, employment, family situation)
-- Financial circumstances (income, assets, liabilities)
-- Investment objectives and goals
-- Time horizons
-- Any existing products or policies`,
-
-    meeting_notes: `This is meeting notes or a transcript. Focus on extracting:
-- Client's stated objectives in their own words (preserve exact quotes)
-- Concerns or constraints they mentioned
-- Risk-related discussions
-- Key decisions or action items
-- Important context about their situation`,
-
-    statement: `This is a financial statement (pension, ISA, investment, etc.). Focus on extracting:
-- Product type and provider
-- Current value
-- Charges and fees
-- Key features or guarantees
-- Performance information if available`,
-
-    financial_model: `This is a financial model/spreadsheet. Focus on extracting:
-- Income projections
-- Expenditure analysis
-- Cash flow forecasts
-- Target amounts and dates
-- Key assumptions`,
-
-    risk_assessment: `This is a risk assessment document. Focus on extracting:
-- Attitude to Risk (ATR) score or level
-- Capacity for Loss (CFL) assessment
-- Risk questionnaire responses
-- Any reconciliation between ATR and CFL`,
-
-    research: `This is research or analysis. Focus on extracting:
-- Products or funds considered
-- Comparison data
-- Fees and charges
-- Key features
-- Recommendations`,
-  };
-
-  const categoryPrompt = categoryPrompts[category] || 'Extract all relevant financial information.';
+  // Get category-specific prompt from markdown files
+  const categoryPrompt = getCategoryPrompt(category);
 
   const prompt = `Analyze this ${category} document and extract structured information.
 
