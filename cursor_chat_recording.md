@@ -1166,3 +1166,358 @@ Based on FCA COBS 9.4.7, Consumer Duty 2023, and MiFID II:
 - **Professional Output**: High-quality PDF suitable for client delivery
 - **Audit Trail**: Every version preserved and comparable
 - **Efficiency**: One-click PDF generation with all requirements
+
+---
+
+## Session Date: 25 January 2026 (Part 6)
+
+### Bug Fix: Review Comments Not Being Incorporated by AI
+
+#### Problem
+When users added review comments and clicked "Incorporate Review Comments", the AI was not actually incorporating the feedback. Instead, it would regenerate sections from scratch using hardcoded default values (e.g., "SIPP £100,000 for Alt Salman"), ignoring both the review comments AND the original recommendation data from the analysis.
+
+#### Root Causes Identified
+
+**Bug 1: Review context not passed to AI**
+- The regeneration route correctly built a `reviewContext` string with all comments
+- This context was passed to `regenerateSection()` as the `additionalContext` parameter
+- BUT `regenerateSection()` in `generator.ts` accepted this parameter but never used it
+- Each section generator was called without any context about the review comments
+
+**Bug 2: Hardcoded recommendation data**
+- During regeneration, recommendation data was hardcoded to default values:
+  ```typescript
+  const recommendationData: RecommendationData = {
+    productType: 'SIPP',     // Hardcoded!
+    provider: 'Transact',    // Hardcoded!
+    amount: 100000,          // This is why users saw "100k SIPP"!
+    // ...
+  };
+  ```
+- The original AI analysis was stored in `_analysis` within the report content but never read during regeneration
+
+#### Solution Implemented
+
+##### 1. Extract Stored Analysis During Regeneration
+
+Modified `regenerate/route.ts` to read the `_analysis` from stored report content:
+
+```typescript
+const currentContent: ReportContent & { _analysis?: ComprehensiveAnalysis } = JSON.parse(latestVersion.content);
+
+const storedAnalysis = currentContent._analysis;
+const primaryRec = storedAnalysis?.recommendations?.find(r => r.priority === 'primary');
+
+const recommendationData: RecommendationData = {
+  productType: primaryRec?.productType || 'Unknown',
+  provider: primaryRec?.provider || 'Unknown',
+  amount: primaryRec?.amount || 0,
+  // ... uses actual analysis data
+  allRecommendations: storedAnalysis?.recommendations || [],
+};
+```
+
+##### 2. Pass Context and Existing Content to Section Generators
+
+Updated `regenerateSection()` to pass both the review context and existing section content:
+
+```typescript
+export async function regenerateSection(
+  sectionId: string,
+  options: GenerateReportOptions,
+  additionalContext?: string,
+  existingContent?: string  // NEW: current section content
+): Promise<ReportSection> {
+  switch (sectionId) {
+    case 'executive-summary':
+      return generateExecutiveSummary(client, recommendation, meetingDate, additionalContext, existingContent);
+    // ... all section generators now receive context
+  }
+}
+```
+
+##### 3. Enhanced Section Generators with Revision Mode
+
+Each section generator now supports two modes:
+
+**Generation Mode** (no existing content):
+- Generates content from scratch using client data and recommendations
+
+**Revision Mode** (with existing content and review comments):
+- Shows the AI the current content
+- Provides all review comments as context
+- Instructs AI to make targeted modifications
+- Preserves content not mentioned in feedback
+- Maintains accuracy of recommendation data
+
+Example prompt for revision mode:
+```
+You are revising the "My Recommendation" section based on review feedback.
+
+CURRENT CONTENT TO REVISE:
+${existingContent}
+
+${additionalContext}  // Contains all review comments
+
+ORIGINAL RECOMMENDATIONS (keep these accurate):
+- Primary: SIPP with Transact: £45,000
+- Secondary: ISA with Vanguard: £20,000
+
+REVISION INSTRUCTIONS:
+1. Make targeted modifications to address each review comment
+2. PRESERVE all recommendation details unless feedback specifically asks to change them
+3. Maintain the suitability statements and reasoning
+...
+```
+
+##### 4. Updated RecommendationData Type
+
+Added `allRecommendations` property to support multi-recommendation reports:
+
+```typescript
+export interface RecommendationData {
+  productType: string;
+  provider: string;
+  amount: number;
+  // ... existing fields
+  allRecommendations?: Array<{
+    id: string;
+    priority: 'primary' | 'secondary' | 'tertiary';
+    productType: string;
+    provider: string;
+    amount: number;
+    investmentStrategy: string;
+    riskLevel: string;
+    charges: { platform, fund, adviser, total };
+    rationale: string;
+    suitabilityStatement: string;
+    risks: string[];
+    alternatives: Array<{ description, whyNotChosen }>;
+  }>;
+}
+```
+
+### Files Modified
+
+1. **`src/app/api/reports/[id]/regenerate/route.ts`**
+   - Import `ComprehensiveAnalysis` type
+   - Extract `_analysis` from stored report content
+   - Use original recommendation data instead of hardcoded defaults
+   - Pass current section content to `regenerateSection()`
+
+2. **`src/lib/ai/generator.ts`**
+   - Added `allRecommendations` property to `RecommendationData`
+   - Updated `regenerateSection()` signature to include `existingContent`
+   - Updated ALL section generator functions:
+     - `generateExecutiveSummary()`
+     - `generateClientObjectives()`
+     - `generateRelevantCircumstances()`
+     - `generateRiskProfile()`
+     - `generateRecommendation()`
+     - `generateCostsAndCharges()`
+     - `generateRisksAndDisadvantages()`
+     - `generateNextSteps()`
+     - `generateImportantInformation()`
+   - Each generator now has revision mode prompts when `existingContent` and `additionalContext` are provided
+   - Made `generateNextSteps()` and `generateImportantInformation()` async
+
+### Data Flow After Fix
+
+```mermaid
+flowchart TD
+    A[User adds review comment] --> B[Click Incorporate Comments]
+    B --> C["POST /api/reports/[id]/regenerate"]
+    C --> D[Extract _analysis from report content]
+    D --> E[Get original recommendation data]
+    E --> F[Get current section content]
+    F --> G[Build reviewContext with feedback]
+    G --> H["regenerateSection(id, opts, reviewContext, existingContent)"]
+    H --> I["generateSection(..., additionalContext, existingContent)"]
+    I --> J[AI receives: current content + review feedback + client data]
+    J --> K[AI makes TARGETED modifications]
+    K --> L[New version created with incorporated feedback]
+```
+
+### Benefits
+
+- **Correct Recommendations**: AI now uses the original analysis data, not hardcoded defaults
+- **Targeted Revisions**: AI modifies only what's mentioned in feedback, preserves the rest
+- **Context Preservation**: Full client context and recommendation data available during revision
+- **Multi-Recommendation Support**: Works correctly for reports with multiple recommendations
+- **Audit Trail**: Each revision creates a new version with change description
+
+---
+
+## Session Date: 25 January 2026 (Part 7)
+
+### Feature: Cascade Section Regeneration for Document Consistency
+
+#### Problem
+When a review comment changed one section significantly (e.g., changing the recommendation from "SIPP £100,000" to "ISA £50,000"), other sections remained inconsistent:
+- Executive Summary still showed the old recommendation
+- Costs & Charges were still calculated on old amounts
+- Risks & Disadvantages still referenced the old product type
+
+#### Solution
+Implemented a cascade regeneration system that automatically updates dependent sections when a section is modified.
+
+### Section Dependency Graph
+
+```mermaid
+flowchart TD
+    subgraph core [Core Data Sections]
+        CO[clientObjectives]
+        RC[relevantCircumstances]
+        RP[riskProfile]
+    end
+    
+    subgraph dependent [Dependent Sections]
+        REC[recommendation]
+        CC[costsAndCharges]
+        RAD[risksAndDisadvantages]
+        ES[executiveSummary]
+    end
+    
+    CO -->|informs| REC
+    RC -->|informs| REC
+    RP -->|constrains| REC
+    
+    REC -->|drives| CC
+    REC -->|drives| RAD
+    REC -->|summarized in| ES
+    
+    CC -->|referenced in| ES
+    RP -->|mentioned in| ES
+```
+
+### Dependency Rules
+
+| When This Changes | Also Regenerate These |
+|---|---|
+| `recommendation` | `executiveSummary`, `costsAndCharges`, `risksAndDisadvantages` |
+| `riskProfile` | `recommendation` (then cascade) |
+| `clientObjectives` | `recommendation` (then cascade) |
+| `relevantCircumstances` | `recommendation` (then cascade) |
+| `costsAndCharges` | `executiveSummary` |
+
+### Implementation
+
+#### 1. Section Dependencies Map
+
+Added `SECTION_DEPENDENCIES` constant in `generator.ts`:
+
+```typescript
+const SECTION_DEPENDENCIES: Record<string, string[]> = {
+  'recommendation': ['executive-summary', 'costs-and-charges', 'risks-and-disadvantages'],
+  'risk-profile': ['recommendation'],  // Will cascade further
+  'client-objectives': ['recommendation'],
+  'relevant-circumstances': ['recommendation'],
+  'costs-and-charges': ['executive-summary'],
+  'risks-and-disadvantages': [],
+  'executive-summary': [],
+  'next-steps': [],
+  'important-information': [],
+};
+```
+
+#### 2. Cascade Regeneration Function
+
+New `regenerateSectionWithCascade()` function that:
+1. Regenerates the primary section with review comments
+2. Gets all dependent sections (including cascading dependencies)
+3. Regenerates each dependent section with consistency context
+4. Returns all updated sections and list of regenerated section IDs
+
+```typescript
+export async function regenerateSectionWithCascade(
+  sectionId: string,
+  options: GenerateReportOptions,
+  additionalContext: string,
+  existingContent: string,
+  fullReportContent: ReportContent
+): Promise<CascadeRegenerationResult>
+```
+
+#### 3. Consistency Context
+
+When regenerating dependent sections, the AI receives context about what changed:
+
+```
+IMPORTANT: The "My Recommendation" section has been updated and this section 
+must be regenerated for consistency.
+
+=== UPDATED MY RECOMMENDATION CONTENT ===
+[new recommendation content here]
+===
+
+Please regenerate this section to be FULLY CONSISTENT with the above changes:
+1. Update any references to recommendations, amounts, products, or providers
+2. Recalculate any figures (costs, percentages, projections) based on new amounts
+3. Ensure risk descriptions match the new product types
+4. Maintain regulatory compliance and client-specific justifications
+```
+
+### Files Modified
+
+1. **`src/lib/ai/generator.ts`**
+   - Added `SECTION_DEPENDENCIES` constant
+   - Added `SECTION_KEY_MAP` for section ID conversion
+   - Added `getSectionKey()` helper
+   - Added `getDependentSections()` for recursive dependency resolution
+   - Added `buildConsistencyContext()` for dependent section context
+   - Added `regenerateSectionWithCascade()` function
+   - Added `CascadeRegenerationResult` interface
+
+2. **`src/app/api/reports/[id]/regenerate/route.ts`**
+   - Imported `regenerateSectionWithCascade`
+   - Updated review comment incorporation to use cascade
+   - Track all regenerated sections (including cascades)
+   - Enhanced change description to show cascaded sections
+
+### User Experience
+
+1. User adds review comment: "Change recommendation to ISA with £50,000"
+2. User clicks "Incorporate Review Comments"
+3. System regenerates (with cascade):
+   - Recommendation section (with the comment)
+   - Executive Summary (updated to reflect new recommendation)
+   - Costs & Charges (recalculated for new amount)
+   - Risks & Disadvantages (updated for ISA-specific risks)
+4. New version created with description: "Incorporated 1 review comment(s) in 1 section(s), regenerated 3 additional section(s) for consistency. Total sections updated: recommendation, executive-summary, costs-and-charges, risks-and-disadvantages"
+
+### Benefits
+
+- **Document Consistency**: All sections stay in sync when one changes
+- **Automatic Recalculation**: Costs and figures are recalculated for new amounts
+- **Risk Alignment**: Risk descriptions update to match new product types
+- **Audit Trail**: Change description lists all sections that were updated
+- **Recursive Cascades**: Changes to client objectives cascade to recommendation, then to its dependents
+
+---
+
+### Bug Fix: sentenceRationales.forEach is not a function
+
+#### Problem
+Runtime TypeError when viewing a report:
+```
+sentenceRationales.forEach is not a function
+```
+
+The `sentenceRationales` prop was expected to be an array but sometimes came in as a non-array value (object or other type), causing the `forEach` call to fail.
+
+#### Solution
+Added defensive validation in `SentenceWithRationale.tsx`:
+
+```typescript
+// Ensure sentenceRationales is actually an array (defensive check)
+const validRationales = useMemo(() => {
+  if (!sentenceRationales) return [];
+  if (!Array.isArray(sentenceRationales)) {
+    console.warn('sentenceRationales is not an array:', typeof sentenceRationales);
+    return [];
+  }
+  return sentenceRationales;
+}, [sentenceRationales]);
+```
+
+Now the component gracefully handles cases where `sentenceRationales` is undefined, null, or not an array.

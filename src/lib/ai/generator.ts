@@ -96,6 +96,29 @@ export interface RecommendationData {
     charges: number;
     featuresLost?: string[];
   }>;
+  // All recommendations from comprehensive analysis (for multi-recommendation reports)
+  allRecommendations?: Array<{
+    id: string;
+    priority: 'primary' | 'secondary' | 'tertiary';
+    productType: string;
+    provider: string;
+    amount: number;
+    investmentStrategy: string;
+    riskLevel: string;
+    charges: {
+      platform: number;
+      fund: number;
+      adviser: number;
+      total: number;
+    };
+    rationale: string;
+    suitabilityStatement: string;
+    risks: string[];
+    alternatives: Array<{
+      description: string;
+      whyNotChosen: string;
+    }>;
+  }>;
 }
 
 // Document metadata for source citations
@@ -167,6 +190,104 @@ export interface SuggestedRecommendation {
 
 // Load suggestion system prompt from markdown file
 const SUGGESTION_SYSTEM_PROMPT = loadSystemPrompt('recommendation-suggestion');
+
+/**
+ * Section dependency map for cascade regeneration
+ * When a section is modified, its dependent sections should also be regenerated for consistency
+ */
+const SECTION_DEPENDENCIES: Record<string, string[]> = {
+  'recommendation': ['executive-summary', 'costs-and-charges', 'risks-and-disadvantages'],
+  'risk-profile': ['recommendation'],  // Will cascade further to recommendation's dependents
+  'client-objectives': ['recommendation'],
+  'relevant-circumstances': ['recommendation'],
+  'costs-and-charges': ['executive-summary'],
+  // Sections with no dependents
+  'risks-and-disadvantages': [],
+  'executive-summary': [],
+  'next-steps': [],
+  'important-information': [],
+};
+
+/**
+ * Section key mapping from kebab-case to camelCase
+ */
+const SECTION_KEY_MAP: Record<string, keyof ReportContent> = {
+  'executive-summary': 'executiveSummary',
+  'client-objectives': 'clientObjectives',
+  'relevant-circumstances': 'relevantCircumstances',
+  'risk-profile': 'riskProfile',
+  'recommendation': 'recommendation',
+  'costs-and-charges': 'costsAndCharges',
+  'risks-and-disadvantages': 'risksAndDisadvantages',
+  'next-steps': 'nextSteps',
+  'important-information': 'importantInformation',
+};
+
+/**
+ * Get the camelCase key for a section ID
+ */
+function getSectionKey(sectionId: string): keyof ReportContent {
+  return SECTION_KEY_MAP[sectionId] || sectionId as keyof ReportContent;
+}
+
+/**
+ * Get all sections that depend on a given section (including cascading dependencies)
+ * @param sectionId - The section that was modified
+ * @param visited - Set of already visited sections to prevent cycles
+ * @returns Array of section IDs that need to be regenerated
+ */
+function getDependentSections(sectionId: string, visited: Set<string> = new Set()): string[] {
+  if (visited.has(sectionId)) {
+    return [];
+  }
+  visited.add(sectionId);
+
+  const directDependents = SECTION_DEPENDENCIES[sectionId] || [];
+  const allDependents: string[] = [];
+
+  for (const dep of directDependents) {
+    if (!visited.has(dep)) {
+      allDependents.push(dep);
+      // Recursively get dependents of this dependent (cascade)
+      const cascadeDeps = getDependentSections(dep, visited);
+      allDependents.push(...cascadeDeps);
+    }
+  }
+
+  return allDependents;
+}
+
+/**
+ * Build context for dependent sections explaining what changed
+ */
+function buildConsistencyContext(changedSectionId: string, newContent: string): string {
+  const sectionNames: Record<string, string> = {
+    'recommendation': 'My Recommendation',
+    'risk-profile': 'Your Approach to Investment Risk',
+    'client-objectives': 'Your Financial Objectives',
+    'relevant-circumstances': 'Relevant Personal & Financial Circumstances',
+    'costs-and-charges': 'Costs & Charges Summary',
+    'executive-summary': 'Executive Summary',
+    'risks-and-disadvantages': 'Risks & Potential Disadvantages',
+  };
+
+  const sectionName = sectionNames[changedSectionId] || changedSectionId;
+
+  return `
+IMPORTANT: The "${sectionName}" section has been updated and this section must be regenerated for consistency.
+
+=== UPDATED ${sectionName.toUpperCase()} CONTENT ===
+${newContent}
+===
+
+Please regenerate this section to be FULLY CONSISTENT with the above changes:
+1. Update any references to recommendations, amounts, products, or providers to match the new content
+2. Recalculate any figures (costs, percentages, projections) based on the new amounts
+3. Ensure risk descriptions match the new product types
+4. Maintain regulatory compliance and client-specific justifications
+5. Keep the same structure and style as the original section
+`;
+}
 
 /**
  * Analyze client data and suggest a recommendation
@@ -615,6 +736,8 @@ export async function generateReportDirectly(
   const nextSteps = await generateNextSteps(adviserName, firmName);
   console.log('  - Next Steps complete');
 
+  const importantInformation = await generateImportantInformation(firmName, fcaNumber);
+
   const content: ReportContent = {
     executiveSummary,
     clientObjectives,
@@ -624,7 +747,7 @@ export async function generateReportDirectly(
     costsAndCharges,
     risksAndDisadvantages,
     nextSteps,
-    importantInformation: generateImportantInformation(firmName, fcaNumber),
+    importantInformation,
   };
 
   return { content, analysis };
@@ -926,6 +1049,7 @@ export async function generateReport(options: GenerateReportOptions): Promise<Re
   const costsAndCharges = await generateCostsAndCharges(recommendation, documents);
   const risksAndDisadvantages = await generateRisksAndDisadvantages(client, recommendation, documents);
   const nextSteps = await generateNextSteps(adviserName, firmName);
+  const importantInformation = await generateImportantInformation(firmName, fcaNumber);
 
   return {
     executiveSummary,
@@ -936,7 +1060,7 @@ export async function generateReport(options: GenerateReportOptions): Promise<Re
     costsAndCharges,
     risksAndDisadvantages,
     nextSteps,
-    importantInformation: generateImportantInformation(firmName, fcaNumber),
+    importantInformation,
   };
 }
 
@@ -946,13 +1070,63 @@ export async function generateReport(options: GenerateReportOptions): Promise<Re
 async function generateExecutiveSummary(
   client: ClientData,
   recommendation: RecommendationData,
-  meetingDate: string
+  meetingDate: string,
+  additionalContext?: string,
+  existingContent?: string
 ): Promise<ReportSection> {
-  const prompt = `Generate the Executive Summary section of a suitability report.
+  // Build recommendation summary - use all recommendations if available
+  const allRecs = recommendation.allRecommendations || [];
+  const recSummary = allRecs.length > 0
+    ? allRecs.map(r => `- ${r.productType} with ${r.provider}: £${r.amount.toLocaleString()} (${r.priority})`).join('\n')
+    : `- ${recommendation.productType} with ${recommendation.provider}: £${recommendation.amount.toLocaleString()}`;
+
+  let prompt: string;
+
+  // If we have existing content and review feedback, use revision mode
+  if (existingContent && additionalContext) {
+    prompt = `You are revising the Executive Summary section of a suitability report based on review feedback.
+
+CURRENT CONTENT TO REVISE:
+${existingContent}
+
+${additionalContext}
+
+CLIENT CONTEXT (for reference):
+- Client Name: ${client.name}
+- Meeting Date: ${meetingDate}
+- Recommendations:
+${recSummary}
+
+REVISION INSTRUCTIONS:
+1. Make targeted modifications to address each review comment
+2. Preserve content that wasn't mentioned in the feedback
+3. Maintain the same overall structure and style
+4. Keep all factual information accurate
+5. Ensure the revised content still meets regulatory requirements
+
+Output the revised Executive Summary section.
+
+IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING_JSON> tags:
+{
+  "sentenceRationales": [
+    {
+      "id": "unique-id",
+      "sentence": "The exact sentence from your content",
+      "rationale": "Why this was included/modified based on feedback",
+      "dataPoints": ["Key data points"],
+      "confidence": 0.9
+    }
+  ]
+}
+
+For sentenceRationales: Include EVERY substantive sentence explaining its purpose.`;
+  } else {
+    prompt = `Generate the Executive Summary section of a suitability report.
 
 Client Name: ${client.name}
 Meeting Date: ${meetingDate}
-Recommendation: ${recommendation.productType} with ${recommendation.provider} for £${recommendation.amount.toLocaleString()}
+Recommendations:
+${recSummary}
 
 Client Objectives:
 ${JSON.stringify(client.profile?.objectives || [], null, 2)}
@@ -984,6 +1158,7 @@ IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING
 }
 
 For sentenceRationales: Include EVERY substantive sentence explaining its purpose.`;
+  }
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
@@ -1005,7 +1180,12 @@ For sentenceRationales: Include EVERY substantive sentence explaining its purpos
 /**
  * Generate Client Objectives section
  */
-async function generateClientObjectives(client: ClientData, documents?: DocumentReference[]): Promise<ReportSection> {
+async function generateClientObjectives(
+  client: ClientData,
+  documents?: DocumentReference[],
+  additionalContext?: string,
+  existingContent?: string
+): Promise<ReportSection> {
   const documentContext = documents?.map(doc => ({
     id: doc.id,
     name: doc.filename,
@@ -1013,7 +1193,34 @@ async function generateClientObjectives(client: ClientData, documents?: Document
     objectives: doc.parsedData?.clientObjectives || [],
   })) || [];
 
-  const prompt = `Generate the "Your Financial Objectives" section of a suitability report.
+  let prompt: string;
+
+  if (existingContent && additionalContext) {
+    prompt = `You are revising the "Your Financial Objectives" section based on review feedback.
+
+CURRENT CONTENT TO REVISE:
+${existingContent}
+
+${additionalContext}
+
+CLIENT CONTEXT (for reference):
+- Client Name: ${client.name}
+- Objectives: ${JSON.stringify(client.profile?.objectives || [], null, 2)}
+- Client Quotes: ${JSON.stringify(client.profile?.clientQuotes || [], null, 2)}
+- Constraints: ${JSON.stringify(client.profile?.constraints || [], null, 2)}
+
+REVISION INSTRUCTIONS:
+1. Make targeted modifications to address each review comment
+2. Preserve content that wasn't mentioned in the feedback
+3. Maintain the same overall structure and style
+4. Keep all factual information accurate
+5. Continue to use client quotes where appropriate
+
+Output the revised section.
+
+IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING_JSON> tags with citations and sentenceRationales.`;
+  } else {
+    prompt = `Generate the "Your Financial Objectives" section of a suitability report.
 
 Client Name: ${client.name}
 Objectives from documents:
@@ -1058,6 +1265,7 @@ IMPORTANT: Also provide a structured JSON block at the end of your response wrap
 }
 
 For sentenceRationales: Include EVERY substantive sentence explaining why it was written and what client data supports it.`;
+  }
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
@@ -1081,14 +1289,44 @@ For sentenceRationales: Include EVERY substantive sentence explaining why it was
 /**
  * Generate Relevant Circumstances section
  */
-async function generateRelevantCircumstances(client: ClientData, documents?: DocumentReference[]): Promise<ReportSection> {
+async function generateRelevantCircumstances(
+  client: ClientData,
+  documents?: DocumentReference[],
+  additionalContext?: string,
+  existingContent?: string
+): Promise<ReportSection> {
   const documentContext = documents?.map(doc => ({
     id: doc.id,
     name: doc.filename,
     facts: doc.parsedData?.financialFacts || [],
   })) || [];
 
-  const prompt = `Generate the "Relevant Personal & Financial Circumstances" section.
+  let prompt: string;
+
+  if (existingContent && additionalContext) {
+    prompt = `You are revising the "Relevant Personal & Financial Circumstances" section based on review feedback.
+
+CURRENT CONTENT TO REVISE:
+${existingContent}
+
+${additionalContext}
+
+CLIENT CONTEXT (for reference):
+- Client Name: ${client.name}
+- Date of Birth: ${client.dateOfBirth || 'Not provided'}
+- Financial Facts: ${JSON.stringify(client.profile?.financialFacts || [], null, 2)}
+
+REVISION INSTRUCTIONS:
+1. Make targeted modifications to address each review comment
+2. Preserve content that wasn't mentioned in the feedback
+3. Maintain the table format if present
+4. Keep all factual information accurate
+
+Output the revised section.
+
+IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING_JSON> tags with citations and sentenceRationales.`;
+  } else {
+    prompt = `Generate the "Relevant Personal & Financial Circumstances" section.
 
 Client Name: ${client.name}
 Date of Birth: ${client.dateOfBirth || 'Not provided'}
@@ -1130,6 +1368,7 @@ IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING
 }
 
 For sentenceRationales: Include EVERY substantive sentence explaining why each fact matters.`;
+  }
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
@@ -1153,7 +1392,12 @@ For sentenceRationales: Include EVERY substantive sentence explaining why each f
 /**
  * Generate Risk Profile section
  */
-async function generateRiskProfile(client: ClientData, documents?: DocumentReference[]): Promise<ReportSection> {
+async function generateRiskProfile(
+  client: ClientData,
+  documents?: DocumentReference[],
+  additionalContext?: string,
+  existingContent?: string
+): Promise<ReportSection> {
   const documentContext = documents?.map(doc => ({
     id: doc.id,
     name: doc.filename,
@@ -1161,7 +1405,32 @@ async function generateRiskProfile(client: ClientData, documents?: DocumentRefer
     quotes: doc.parsedData?.clientQuotes || [],
   })) || [];
 
-  const prompt = `Generate the "Your Approach to Investment Risk" section.
+  let prompt: string;
+
+  if (existingContent && additionalContext) {
+    prompt = `You are revising the "Your Approach to Investment Risk" section based on review feedback.
+
+CURRENT CONTENT TO REVISE:
+${existingContent}
+
+${additionalContext}
+
+CLIENT CONTEXT (for reference):
+- Client Name: ${client.name}
+- Risk Statements: ${JSON.stringify(client.profile?.riskStatements || [], null, 2)}
+
+REVISION INSTRUCTIONS:
+1. Make targeted modifications to address each review comment
+2. Preserve content that wasn't mentioned in the feedback
+3. Maintain the distinction between ATR and CFL
+4. Keep all factual information about risk tolerance accurate
+5. Ensure reconciliation of ATR/CFL remains compliant
+
+Output the revised section.
+
+IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING_JSON> tags with reasoning, citations and sentenceRationales.`;
+  } else {
+    prompt = `Generate the "Your Approach to Investment Risk" section.
 
 Client Name: ${client.name}
 
@@ -1219,6 +1488,7 @@ IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING
 }
 
 For sentenceRationales: Include EVERY substantive sentence explaining why it was written.`;
+  }
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
@@ -1246,7 +1516,9 @@ For sentenceRationales: Include EVERY substantive sentence explaining why it was
 async function generateRecommendation(
   client: ClientData,
   recommendation: RecommendationData,
-  documents?: DocumentReference[]
+  documents?: DocumentReference[],
+  additionalContext?: string,
+  existingContent?: string
 ): Promise<ReportSection> {
   // Build document context for citations
   const documentContext = documents?.map(doc => ({
@@ -1260,7 +1532,56 @@ async function generateRecommendation(
     constraints: doc.parsedData?.constraints || [],
   })) || [];
 
-  const prompt = `Generate the "My Recommendation" section - the core of the suitability report.
+  // Build recommendation summary - use all recommendations if available for multi-rec reports
+  const allRecs = recommendation.allRecommendations || [];
+  const recDetails = allRecs.length > 0
+    ? allRecs.map(r => `
+- ${r.priority.toUpperCase()} Recommendation:
+  - Product Type: ${r.productType}
+  - Provider: ${r.provider}
+  - Amount: £${r.amount.toLocaleString()}
+  - Investment Strategy: ${r.investmentStrategy}
+  - Risk Level: ${r.riskLevel}
+  - Rationale: ${r.rationale}`).join('\n')
+    : `
+- Product Type: ${recommendation.productType}
+- Provider: ${recommendation.provider}
+- Amount: £${recommendation.amount.toLocaleString()}
+- Investment Strategy: ${recommendation.investmentStrategy || 'TBD'}
+- Risk Level: ${recommendation.riskLevel || 'TBD'}`;
+
+  let prompt: string;
+
+  if (existingContent && additionalContext) {
+    prompt = `You are revising the "My Recommendation" section based on review feedback.
+
+CURRENT CONTENT TO REVISE:
+${existingContent}
+
+${additionalContext}
+
+CLIENT CONTEXT (for reference):
+- Client: ${client.name}
+- Client Objectives: ${JSON.stringify(client.profile?.objectives || [], null, 2)}
+- Client Quotes: ${JSON.stringify(client.profile?.clientQuotes || [], null, 2)}
+
+ORIGINAL RECOMMENDATIONS (keep these accurate):
+${recDetails}
+
+REVISION INSTRUCTIONS:
+1. Make targeted modifications to address each review comment
+2. PRESERVE all recommendation details (product type, provider, amounts) unless the feedback specifically asks to change them
+3. Maintain the suitability statements and reasoning
+4. Keep all client-specific justifications
+5. Ensure every statement remains traceable to client data
+
+CRITICAL: Do NOT change the recommendation amounts or products unless the review feedback explicitly requests this. The original AI analysis determined these recommendations based on the client's specific situation.
+
+Output the revised section.
+
+IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING_JSON> tags with reasoning, citations and sentenceRationales.`;
+  } else {
+    prompt = `Generate the "My Recommendation" section - the core of the suitability report.
 
 Client: ${client.name}
 Client Objectives:
@@ -1269,12 +1590,8 @@ ${JSON.stringify(client.profile?.objectives || [], null, 2)}
 Client Quotes:
 ${JSON.stringify(client.profile?.clientQuotes || [], null, 2)}
 
-Recommendation:
-- Product Type: ${recommendation.productType}
-- Provider: ${recommendation.provider}
-- Amount: £${recommendation.amount.toLocaleString()}
-- Investment Strategy: ${recommendation.investmentStrategy || 'TBD'}
-- Risk Level: ${recommendation.riskLevel || 'TBD'}
+Recommendations:
+${recDetails}
 
 Existing Products being replaced:
 ${JSON.stringify(recommendation.existingProducts || [], null, 2)}
@@ -1338,6 +1655,7 @@ IMPORTANT: Also provide a structured JSON block at the end of your response wrap
 }
 
 For sentenceRationales: Include EVERY substantive sentence from your content. Each sentence should have a clear rationale explaining why it was written and what client data or reasoning supports it. This helps users understand the AI's decision-making process.`;
+  }
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
@@ -1397,17 +1715,48 @@ function parseReasoningResponse(response: string): {
 /**
  * Generate Costs and Charges section
  */
-async function generateCostsAndCharges(recommendation: RecommendationData, documents?: DocumentReference[]): Promise<ReportSection> {
+async function generateCostsAndCharges(
+  recommendation: RecommendationData,
+  documents?: DocumentReference[],
+  additionalContext?: string,
+  existingContent?: string
+): Promise<ReportSection> {
   const charges = recommendation.charges || {};
   const existingProducts = recommendation.existingProducts || [];
 
-  const prompt = `Generate the "Costs & Charges Summary" section.
+  // Use all recommendations if available
+  const allRecs = recommendation.allRecommendations || [];
+  const chargesSummary = allRecs.length > 0
+    ? allRecs.map(r => `${r.productType}: Platform ${r.charges.platform}% + Fund ${r.charges.fund}% + Adviser ${r.charges.adviser}% = ${r.charges.total}%`).join('\n')
+    : `Platform: ${charges.platform || 0}% + Fund: ${charges.fund || 0}% + Adviser: ${charges.adviser || 0}% = Total: ${charges.total || 0}%`;
+
+  let prompt: string;
+
+  if (existingContent && additionalContext) {
+    prompt = `You are revising the "Costs & Charges Summary" section based on review feedback.
+
+CURRENT CONTENT TO REVISE:
+${existingContent}
+
+${additionalContext}
+
+CHARGES CONTEXT (keep accurate):
+${chargesSummary}
+Investment Amount: £${recommendation.amount.toLocaleString()}
+
+REVISION INSTRUCTIONS:
+1. Make targeted modifications to address each review comment
+2. PRESERVE all charge percentages and amounts unless specifically asked to change
+3. Keep tables formatted correctly
+4. Maintain transparency about all costs
+
+Output the revised section.
+${REASONING_JSON_INSTRUCTIONS}`;
+  } else {
+    prompt = `Generate the "Costs & Charges Summary" section.
 
 Recommended Product Charges:
-- Platform: ${charges.platform || 0}%
-- Fund (OCF): ${charges.fund || 0}%
-- Adviser: ${charges.adviser || 0}%
-- Total: ${charges.total || 0}%
+${chargesSummary}
 
 Investment Amount: £${recommendation.amount.toLocaleString()}
 
@@ -1422,6 +1771,7 @@ Generate:
 
 Use markdown tables. Be transparent about all costs.
 ${REASONING_JSON_INSTRUCTIONS}`;
+  }
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
@@ -1449,7 +1799,9 @@ ${REASONING_JSON_INSTRUCTIONS}`;
 async function generateRisksAndDisadvantages(
   client: ClientData,
   recommendation: RecommendationData,
-  documents?: DocumentReference[]
+  documents?: DocumentReference[],
+  additionalContext?: string,
+  existingContent?: string
 ): Promise<ReportSection> {
   const documentContext = documents?.map(doc => ({
     id: doc.id,
@@ -1458,10 +1810,41 @@ async function generateRisksAndDisadvantages(
     facts: doc.parsedData?.financialFacts || [],
   })) || [];
 
-  const prompt = `Generate the "Risks & Potential Disadvantages" section.
+  // Use all recommendations if available
+  const allRecs = recommendation.allRecommendations || [];
+  const recSummary = allRecs.length > 0
+    ? allRecs.map(r => `${r.productType} for £${r.amount.toLocaleString()} (${r.riskLevel})`).join(', ')
+    : `${recommendation.productType} for £${recommendation.amount.toLocaleString()}`;
+
+  let prompt: string;
+
+  if (existingContent && additionalContext) {
+    prompt = `You are revising the "Risks & Potential Disadvantages" section based on review feedback.
+
+CURRENT CONTENT TO REVISE:
+${existingContent}
+
+${additionalContext}
+
+CLIENT CONTEXT (for reference):
+- Client: ${client.name}
+- Investments: ${recSummary}
+- Risk Level: ${recommendation.riskLevel || 'Balanced'}
+
+REVISION INSTRUCTIONS:
+1. Make targeted modifications to address each review comment
+2. Keep risks client-specific and relevant
+3. Maintain personalized "How this applies to you" context
+4. Ensure compliance requirements are met
+
+Output the revised section.
+
+IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING_JSON> tags with reasoning, citations and sentenceRationales.`;
+  } else {
+    prompt = `Generate the "Risks & Potential Disadvantages" section.
 
 Client: ${client.name}
-Investment: ${recommendation.productType} for £${recommendation.amount.toLocaleString()}
+Investment: ${recSummary}
 Risk Level: ${recommendation.riskLevel || 'Balanced'}
 
 Existing Products (if switching):
@@ -1513,6 +1896,7 @@ IMPORTANT: Also provide a structured JSON block at the end wrapped in <REASONING
 }
 
 For sentenceRationales: Include EVERY substantive sentence explaining the risk reasoning.`;
+  }
 
   const response = await sendMessage([{ role: 'user', content: prompt }], {
     system: REPORT_SYSTEM_PROMPT,
@@ -1537,7 +1921,44 @@ For sentenceRationales: Include EVERY substantive sentence explaining the risk r
 /**
  * Generate Next Steps section
  */
-async function generateNextSteps(adviserName: string, firmName: string): Promise<ReportSection> {
+async function generateNextSteps(
+  adviserName: string,
+  firmName: string,
+  additionalContext?: string,
+  existingContent?: string
+): Promise<ReportSection> {
+  // If there's existing content and review feedback, use AI to revise
+  if (existingContent && additionalContext) {
+    const prompt = `You are revising the "What Happens Next" section based on review feedback.
+
+CURRENT CONTENT TO REVISE:
+${existingContent}
+
+${additionalContext}
+
+REVISION INSTRUCTIONS:
+1. Make targeted modifications to address each review comment
+2. Preserve the overall structure (For You to Do, What I Will Do, Questions)
+3. Keep the adviser name and firm name accurate
+4. Maintain a helpful and clear tone
+
+Output the revised section.`;
+
+    const response = await sendMessage([{ role: 'user', content: prompt }], {
+      system: REPORT_SYSTEM_PROMPT,
+      maxTokens: 1500,
+    });
+
+    return {
+      id: 'next-steps',
+      title: 'What Happens Next',
+      content: response.content,
+      aiGenerated: true,
+      confidence: 0.9,
+    };
+  }
+
+  // Default static content
   const content = `## What Happens Next
 
 ### For You to Do
@@ -1575,7 +1996,44 @@ ${firmName}
 /**
  * Generate Important Information section (regulatory boilerplate)
  */
-function generateImportantInformation(firmName: string, fcaNumber: string): ReportSection {
+async function generateImportantInformation(
+  firmName: string,
+  fcaNumber: string,
+  additionalContext?: string,
+  existingContent?: string
+): Promise<ReportSection> {
+  // If there's existing content and review feedback, use AI to revise
+  if (existingContent && additionalContext) {
+    const prompt = `You are revising the "Important Information" section based on review feedback.
+
+CURRENT CONTENT TO REVISE:
+${existingContent}
+
+${additionalContext}
+
+REVISION INSTRUCTIONS:
+1. Make targeted modifications to address each review comment
+2. Preserve all regulatory required information (FCA status, complaints, compensation)
+3. Keep the firm name and FCA number accurate
+4. Maintain compliance with regulatory requirements
+
+Output the revised section.`;
+
+    const response = await sendMessage([{ role: 'user', content: prompt }], {
+      system: REPORT_SYSTEM_PROMPT,
+      maxTokens: 1500,
+    });
+
+    return {
+      id: 'important-information',
+      title: 'Important Information',
+      content: response.content,
+      aiGenerated: true,
+      confidence: 0.9,
+    };
+  }
+
+  // Default static content
   const content = `## Important Information
 
 ### About This Advice
@@ -1610,34 +2068,142 @@ Please keep this report in a safe place. We will retain a copy on your file for 
 
 /**
  * Regenerate a single section of the report
+ * @param sectionId - The section to regenerate (kebab-case)
+ * @param options - Report generation options including client data and recommendations
+ * @param additionalContext - Optional context including review comments
+ * @param existingContent - Optional current content of the section for targeted edits
  */
 export async function regenerateSection(
   sectionId: string,
   options: GenerateReportOptions,
-  additionalContext?: string
+  additionalContext?: string,
+  existingContent?: string
 ): Promise<ReportSection> {
   const { client, recommendation, adviserName, firmName, fcaNumber, meetingDate, documents } = options;
 
   switch (sectionId) {
     case 'executive-summary':
-      return generateExecutiveSummary(client, recommendation, meetingDate);
+      return generateExecutiveSummary(client, recommendation, meetingDate, additionalContext, existingContent);
     case 'client-objectives':
-      return generateClientObjectives(client, documents);
+      return generateClientObjectives(client, documents, additionalContext, existingContent);
     case 'relevant-circumstances':
-      return generateRelevantCircumstances(client, documents);
+      return generateRelevantCircumstances(client, documents, additionalContext, existingContent);
     case 'risk-profile':
-      return generateRiskProfile(client, documents);
+      return generateRiskProfile(client, documents, additionalContext, existingContent);
     case 'recommendation':
-      return generateRecommendation(client, recommendation, documents);
+      return generateRecommendation(client, recommendation, documents, additionalContext, existingContent);
     case 'costs-and-charges':
-      return generateCostsAndCharges(recommendation, documents);
+      return generateCostsAndCharges(recommendation, documents, additionalContext, existingContent);
     case 'risks-and-disadvantages':
-      return generateRisksAndDisadvantages(client, recommendation, documents);
+      return generateRisksAndDisadvantages(client, recommendation, documents, additionalContext, existingContent);
     case 'next-steps':
-      return generateNextSteps(adviserName, firmName);
+      return generateNextSteps(adviserName, firmName, additionalContext, existingContent);
     case 'important-information':
-      return generateImportantInformation(firmName, fcaNumber);
+      return generateImportantInformation(firmName, fcaNumber, additionalContext, existingContent);
     default:
       throw new Error(`Unknown section: ${sectionId}`);
   }
+}
+
+/**
+ * Result of cascade regeneration
+ */
+export interface CascadeRegenerationResult {
+  updatedSections: Partial<ReportContent>;
+  sectionsRegenerated: string[];
+  primarySection: string;
+}
+
+/**
+ * Regenerate a section and cascade changes to all dependent sections
+ * This ensures document consistency when one section changes significantly
+ * 
+ * @param sectionId - The primary section to regenerate (kebab-case)
+ * @param options - Report generation options
+ * @param additionalContext - Review comments or other context for the primary section
+ * @param existingContent - Current content of the primary section
+ * @param fullReportContent - Full current report content for accessing other sections
+ * @returns Object containing all updated sections and list of regenerated section IDs
+ */
+export async function regenerateSectionWithCascade(
+  sectionId: string,
+  options: GenerateReportOptions,
+  additionalContext: string,
+  existingContent: string,
+  fullReportContent: ReportContent
+): Promise<CascadeRegenerationResult> {
+  const updatedSections: Partial<ReportContent> = {};
+  const sectionsRegenerated: string[] = [];
+
+  console.log(`[Cascade] Starting regeneration of primary section: ${sectionId}`);
+
+  // 1. Regenerate the primary section with review comments
+  const primarySection = await regenerateSection(sectionId, options, additionalContext, existingContent);
+  const primaryKey = getSectionKey(sectionId);
+  updatedSections[primaryKey] = primarySection;
+  sectionsRegenerated.push(sectionId);
+
+  console.log(`[Cascade] Primary section "${sectionId}" regenerated`);
+
+  // 2. Get all dependent sections (including cascading dependencies)
+  const dependents = getDependentSections(sectionId);
+  
+  if (dependents.length === 0) {
+    console.log(`[Cascade] No dependent sections for "${sectionId}"`);
+    return { updatedSections, sectionsRegenerated, primarySection: sectionId };
+  }
+
+  console.log(`[Cascade] Regenerating ${dependents.length} dependent section(s): ${dependents.join(', ')}`);
+
+  // 3. Build a running copy of the report content with updates
+  let currentReportContent = { ...fullReportContent, ...updatedSections };
+
+  // 4. Regenerate each dependent section with consistency context
+  for (const depSectionId of dependents) {
+    // Find the most relevant changed section to use as context
+    // For cascades, we need to track what section triggered this dependent
+    let contextSection = sectionId;
+    let contextContent = primarySection.content;
+
+    // If this dependent is triggered by a cascade (e.g., recommendation triggers executive-summary),
+    // we should use the intermediate section's content if it was already regenerated
+    if (sectionsRegenerated.includes('recommendation') && depSectionId !== 'recommendation') {
+      const recKey = getSectionKey('recommendation');
+      const recSection = currentReportContent[recKey] as ReportSection | undefined;
+      if (recSection) {
+        contextSection = 'recommendation';
+        contextContent = recSection.content;
+      }
+    }
+
+    // Build context about what changed
+    const consistencyContext = buildConsistencyContext(contextSection, contextContent);
+
+    // Get existing content for this dependent section
+    const depKey = getSectionKey(depSectionId);
+    const existingDepSection = currentReportContent[depKey] as ReportSection | undefined;
+    const existingDepContent = existingDepSection?.content || '';
+
+    console.log(`[Cascade] Regenerating dependent section: ${depSectionId}`);
+
+    // Regenerate the dependent section with consistency context
+    const regeneratedSection = await regenerateSection(
+      depSectionId,
+      options,
+      consistencyContext,
+      existingDepContent
+    );
+
+    updatedSections[depKey] = regeneratedSection;
+    sectionsRegenerated.push(depSectionId);
+
+    // Update running content for subsequent dependents
+    currentReportContent = { ...currentReportContent, [depKey]: regeneratedSection };
+
+    console.log(`[Cascade] Dependent section "${depSectionId}" regenerated`);
+  }
+
+  console.log(`[Cascade] Complete. Regenerated ${sectionsRegenerated.length} section(s): ${sectionsRegenerated.join(', ')}`);
+
+  return { updatedSections, sectionsRegenerated, primarySection: sectionId };
 }

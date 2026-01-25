@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSeededPrisma } from '@/lib/db';
-import { regenerateSection, GenerateReportOptions, ClientData, RecommendationData, DocumentReference } from '@/lib/ai/generator';
-import { ReportContent, ReviewComment } from '@/types';
+import { regenerateSection, regenerateSectionWithCascade, GenerateReportOptions, ClientData, RecommendationData, DocumentReference, ComprehensiveAnalysis } from '@/lib/ai/generator';
+import { ReportContent, ReviewComment, ReportSection } from '@/types';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -70,7 +70,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       );
     }
 
-    const currentContent: ReportContent = JSON.parse(latestVersion.content);
+    const currentContent: ReportContent & { _analysis?: ComprehensiveAnalysis } = JSON.parse(latestVersion.content);
 
     // Parse client profile
     let clientProfile = {};
@@ -89,20 +89,26 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       profile: clientProfile as ClientData['profile'],
     };
 
-    // Extract recommendation data from the current report content
-    // This is a simplified extraction - in production you'd store this separately
+    // Extract recommendation data from the stored analysis (generated when report was created)
+    // This ensures we use the original AI-analyzed recommendation, not hardcoded defaults
+    const storedAnalysis = currentContent._analysis;
+    const primaryRec = storedAnalysis?.recommendations?.find(r => r.priority === 'primary');
+    const allRecs = storedAnalysis?.recommendations || [];
+    
     const recommendationData: RecommendationData = {
-      productType: 'SIPP', // Default values - ideally stored in report metadata
-      provider: 'Transact',
-      amount: 100000,
-      investmentStrategy: 'Vanguard LifeStrategy 60%',
-      riskLevel: 'Balanced',
-      charges: {
-        platform: 0.15,
-        fund: 0.22,
-        adviser: 1.0,
-        total: 1.37,
+      productType: primaryRec?.productType || 'Unknown',
+      provider: primaryRec?.provider || 'Unknown',
+      amount: primaryRec?.amount || 0,
+      investmentStrategy: primaryRec?.investmentStrategy || 'Unknown',
+      riskLevel: primaryRec?.riskLevel || storedAnalysis?.riskAssessment?.effectiveRiskLevel || 'Unknown',
+      charges: primaryRec?.charges || {
+        platform: 0,
+        fund: 0,
+        adviser: 0,
+        total: 0,
       },
+      // Include all recommendations for multi-recommendation reports
+      allRecommendations: allRecs,
     };
 
     // Prepare document references for source citations
@@ -168,10 +174,12 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         commentsBySection[comment.sectionId].push(comment);
       }
 
-      // Regenerate each section that has comments
-      const sectionsToRegenerate = Object.keys(commentsBySection);
+      // Track all sections regenerated (including cascades)
+      const allRegeneratedSections: string[] = [];
+      const sectionsWithComments = Object.keys(commentsBySection);
       
-      for (const camelSectionId of sectionsToRegenerate) {
+      // Regenerate each section that has comments WITH cascade to dependent sections
+      for (const camelSectionId of sectionsWithComments) {
         const sectionComments = commentsBySection[camelSectionId];
         const kebabSectionId = reverseKeyMap[camelSectionId] || camelSectionId;
         
@@ -192,22 +200,40 @@ Please address each comment by:
 4. Ensuring the revised content still meets regulatory requirements
 `;
         
-        const regeneratedSection = await regenerateSection(kebabSectionId, options, reviewContext);
-        
+        // Get the current section content to pass to the regenerator
         const sectionKey = sectionKeyMap[kebabSectionId];
-        if (sectionKey) {
-          updatedContent = {
-            ...updatedContent,
-            [sectionKey]: regeneratedSection,
-          };
+        const existingSection = sectionKey ? (currentContent[sectionKey] as ReportSection | undefined) : undefined;
+        const existingContent = existingSection?.content || '';
+        
+        // Use cascade regeneration to update this section AND all dependent sections
+        const { updatedSections, sectionsRegenerated } = await regenerateSectionWithCascade(
+          kebabSectionId,
+          options,
+          reviewContext,
+          existingContent,
+          updatedContent  // Use the running updated content so cascades see previous updates
+        );
+        
+        // Merge all updated sections
+        updatedContent = { ...updatedContent, ...updatedSections } as ReportContent;
+        
+        // Track which sections were regenerated (avoid duplicates)
+        for (const secId of sectionsRegenerated) {
+          if (!allRegeneratedSections.includes(secId)) {
+            allRegeneratedSections.push(secId);
+          }
         }
       }
 
-      changeDescription = `Incorporated ${typedComments.length} review comment(s) across ${sectionsToRegenerate.length} section(s)`;
+      // Build a descriptive change message
+      const cascadedCount = allRegeneratedSections.length - sectionsWithComments.length;
+      if (cascadedCount > 0) {
+        changeDescription = `Incorporated ${typedComments.length} review comment(s) in ${sectionsWithComments.length} section(s), regenerated ${cascadedCount} additional section(s) for consistency. Total sections updated: ${allRegeneratedSections.join(', ')}`;
+      } else {
+        changeDescription = `Incorporated ${typedComments.length} review comment(s) across ${sectionsWithComments.length} section(s)`;
+      }
     } else {
       // Single section regeneration (original flow)
-      const regeneratedSection = await regenerateSection(sectionId, options, additionalContext);
-
       const sectionKey = sectionKeyMap[sectionId];
       if (!sectionKey) {
         return NextResponse.json(
@@ -215,6 +241,12 @@ Please address each comment by:
           { status: 400 }
         );
       }
+      
+      // Get existing content if available for context
+      const existingSection = currentContent[sectionKey] as ReportSection | undefined;
+      const existingContent = existingSection?.content;
+      
+      const regeneratedSection = await regenerateSection(sectionId, options, additionalContext, existingContent);
 
       updatedContent = {
         ...currentContent,

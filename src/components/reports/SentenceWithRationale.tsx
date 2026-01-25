@@ -46,21 +46,29 @@ export function SentenceWithRationale({
     return map;
   }, [reviewComments]);
 
+  // Ensure sentenceRationales is actually an array (defensive check)
+  const validRationales = useMemo(() => {
+    if (!sentenceRationales) return [];
+    if (!Array.isArray(sentenceRationales)) {
+      console.warn('sentenceRationales is not an array:', typeof sentenceRationales);
+      return [];
+    }
+    return sentenceRationales;
+  }, [sentenceRationales]);
+
   // Create a map of sentence text to rationale for quick lookup
   const rationaleMap = useMemo(() => {
     const map = new Map<string, SentenceRationale>();
-    if (sentenceRationales) {
-      sentenceRationales.forEach((rationale) => {
-        // Normalize the sentence for matching (trim whitespace, normalize quotes)
-        const normalizedSentence = normalizeSentence(rationale.sentence);
-        map.set(normalizedSentence, rationale);
-      });
-    }
+    validRationales.forEach((rationale) => {
+      // Normalize the sentence for matching (trim whitespace, normalize quotes)
+      const normalizedSentence = normalizeSentence(rationale.sentence);
+      map.set(normalizedSentence, rationale);
+    });
     return map;
-  }, [sentenceRationales]);
+  }, [validRationales]);
 
   // Check if we have any rationales
-  const hasRationales = sentenceRationales && sentenceRationales.length > 0;
+  const hasRationales = validRationales.length > 0;
 
   // Custom renderer for paragraph text
   const renderParagraphWithRationales = useCallback(
