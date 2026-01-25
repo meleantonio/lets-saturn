@@ -19,7 +19,7 @@ export function Navbar() {
         <div className="flex h-16 items-center justify-between">
           <Link href="/" className="flex items-center gap-2 font-semibold text-xl">
             <Orbit className="h-6 w-6 text-primary" />
-            <span>Saturn</span>
+            <span>lets-saturn</span>
           </Link>
 
           <div className="flex items-center gap-6">

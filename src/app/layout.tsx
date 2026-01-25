@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Saturn - Suitability Report Generator",
+  title: "lets-saturn - Suitability Report Generator",
   description: "AI-powered suitability report generation for financial advisers",
 };
 
