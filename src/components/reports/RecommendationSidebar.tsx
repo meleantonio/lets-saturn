@@ -79,7 +79,8 @@ export function RecommendationSidebar({
       </div>
 
       {/* Content */}
-      <ScrollArea className="flex-1 p-4">
+      <ScrollArea className="flex-1 overflow-hidden">
+        <div className="p-4">
         {!hasContent ? (
           <div className="text-center py-12">
             <FileText className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
@@ -282,6 +283,7 @@ export function RecommendationSidebar({
             )}
           </div>
         )}
+        </div>
       </ScrollArea>
 
       {/* Footer */}

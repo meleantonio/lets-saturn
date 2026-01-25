@@ -348,7 +348,7 @@ export default function ReportPage({
     : [];
 
   return (
-    <div className="container mx-auto py-8 px-4">
+    <div className={`container mx-auto py-8 px-4 transition-all duration-300 ${sidebarSection ? 'pr-[470px]' : ''}`}>
       {/* Header */}
       <div className="flex items-center gap-4 mb-6">
         <Link
@@ -463,28 +463,18 @@ export default function ReportPage({
 
       {/* Recommendation Reasoning Sidebar */}
       {sidebarSection && (
-        <>
-          {/* Overlay */}
-          <div 
-            className="fixed inset-0 bg-black/20 z-40"
-            onClick={() => {
-              setSidebarSection(null);
-              setSelectedSentence(null);
-            }}
-          />
-          <RecommendationSidebar
-            isOpen={!!sidebarSection}
-            onClose={() => {
-              setSidebarSection(null);
-              setSelectedSentence(null);
-            }}
-            sectionTitle={sidebarSection.title}
-            reasoning={sidebarSection.reasoning}
-            citations={sidebarSection.citations}
-            selectedSentence={selectedSentence}
-            clientId={clientId}
-          />
-        </>
+        <RecommendationSidebar
+          isOpen={!!sidebarSection}
+          onClose={() => {
+            setSidebarSection(null);
+            setSelectedSentence(null);
+          }}
+          sectionTitle={sidebarSection.title}
+          reasoning={sidebarSection.reasoning}
+          citations={sidebarSection.citations}
+          selectedSentence={selectedSentence}
+          clientId={clientId}
+        />
       )}
     </div>
   );
