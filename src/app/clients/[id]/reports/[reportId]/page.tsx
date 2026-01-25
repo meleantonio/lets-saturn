@@ -7,7 +7,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Dialog,
   DialogContent,
@@ -22,10 +21,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { REPORT_STATUSES, ReportStatus, ReportContent, ReportSection, SentenceRationale } from '@/types';
+import { REPORT_STATUSES, ReportStatus, ReportContent, ReportSection, SentenceRationale, ReviewComment } from '@/types';
 import {
   ArrowLeft,
-  Save,
   History,
   Edit,
   Check,
@@ -35,10 +33,17 @@ import {
   FileText,
   Sparkles,
   Info,
+  Eye,
+  MessageSquareText,
+  MessageSquare,
+  Wand2,
+  Trash2,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { RecommendationSidebar } from '@/components/reports/RecommendationSidebar';
-import { SentenceWithRationale } from '@/components/reports/SentenceWithRationale';
+import { SentenceWithRationale, ViewMode } from '@/components/reports/SentenceWithRationale';
+import { ReviewCommentPopover } from '@/components/reports/ReviewCommentPopover';
 
 interface Report {
   id: string;
@@ -76,6 +81,13 @@ export default function ReportPage({
   const [regeneratingSection, setRegeneratingSection] = useState<string | null>(null);
   const [sidebarSection, setSidebarSection] = useState<ReportSection | null>(null);
   const [selectedSentence, setSelectedSentence] = useState<SentenceRationale | null>(null);
+  
+  // New state for view mode and review functionality
+  const [viewMode, setViewMode] = useState<ViewMode>('view');
+  const [reviewComments, setReviewComments] = useState<ReviewComment[]>([]);
+  const [commentDialogOpen, setCommentDialogOpen] = useState(false);
+  const [pendingCommentSentence, setPendingCommentSentence] = useState<{ text: string; id: string; sectionId: string } | null>(null);
+  const [incorporatingComments, setIncorporatingComments] = useState(false);
 
   useEffect(() => {
     fetchReport();
@@ -216,24 +228,154 @@ export default function ReportPage({
     setSidebarSection(section);
   };
 
+  // Handle adding review comments
+  const handleAddComment = (sentenceText: string, sentenceId: string, sectionId: string) => {
+    setPendingCommentSentence({ text: sentenceText, id: sentenceId, sectionId });
+    setCommentDialogOpen(true);
+  };
+
+  const handleSubmitComment = (comment: string) => {
+    if (!pendingCommentSentence) return;
+
+    const newComment: ReviewComment = {
+      id: `comment-${Date.now()}`,
+      sentenceId: pendingCommentSentence.id,
+      sectionId: pendingCommentSentence.sectionId,
+      sentence: pendingCommentSentence.text,
+      comment,
+      createdAt: new Date().toISOString(),
+      resolved: false,
+    };
+
+    setReviewComments((prev) => [...prev, newComment]);
+    setPendingCommentSentence(null);
+  };
+
+  const handleRemoveComment = (commentId: string) => {
+    setReviewComments((prev) => prev.filter((c) => c.id !== commentId));
+  };
+
+  const handleIncorporateComments = async () => {
+    if (reviewComments.length === 0) return;
+
+    setIncorporatingComments(true);
+
+    try {
+      const response = await fetch(`/api/reports/${reportId}/regenerate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reviewComments: reviewComments,
+          incorporateReviewComments: true,
+        }),
+      });
+
+      const result = await response.json();
+      if (result.success) {
+        await fetchReport();
+        setReviewComments([]);
+        setViewMode('view');
+      } else {
+        alert(result.error || 'Failed to incorporate review comments');
+      }
+    } catch (error) {
+      console.error('Error incorporating comments:', error);
+      alert('Failed to incorporate review comments');
+    } finally {
+      setIncorporatingComments(false);
+    }
+  };
+
+  // Get comments for a specific section
+  const getCommentsForSection = (sectionId: string) => {
+    return reviewComments.filter((c) => c.sectionId === sectionId);
+  };
+
   const renderSection = (sectionId: string, section: ReportSection) => {
     const isEditing = editingSection === sectionId;
     const isRegenerating = regeneratingSection === sectionId;
     const hasDetails = hasReasoningOrCitations(section);
+    const sectionComments = getCommentsForSection(sectionId);
 
+    // In edit mode, show markdown editor for the section
+    if (viewMode === 'edit' && !isEditing) {
+      return (
+        <Card key={sectionId} className="mb-4">
+          <CardHeader className="pb-2">
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-lg flex items-center gap-2">
+                {section.title}
+              </CardTitle>
+              <Button variant="ghost" size="sm" onClick={() => startEditing(sectionId)}>
+                <Edit className="h-4 w-4 mr-2" />
+                Edit
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="prose prose-sm max-w-none dark:prose-invert">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{section.content}</ReactMarkdown>
+            </div>
+          </CardContent>
+        </Card>
+      );
+    }
+
+    // Show editing interface
+    if (isEditing) {
+      return (
+        <Card key={sectionId} className="mb-4 border-blue-300 dark:border-blue-700">
+          <CardHeader className="pb-2 bg-blue-50 dark:bg-blue-950/20">
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-lg flex items-center gap-2">
+                <Edit className="h-4 w-4" />
+                Editing: {section.title}
+              </CardTitle>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-4">
+            <div className="space-y-3">
+              <Textarea
+                value={editContent}
+                onChange={(e) => setEditContent(e.target.value)}
+                rows={15}
+                className="font-mono text-sm"
+                placeholder="Enter markdown content..."
+              />
+              <div className="flex gap-2">
+                <Button onClick={saveSection} disabled={saving} size="sm">
+                  {saving ? (
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  ) : (
+                    <Check className="h-4 w-4 mr-2" />
+                  )}
+                  Save
+                </Button>
+                <Button variant="outline" onClick={cancelEditing} size="sm">
+                  <X className="h-4 w-4 mr-2" />
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      );
+    }
+
+    // View mode or Review mode - show rendered content
     return (
       <Card key={sectionId} className="mb-4">
         <CardHeader className="pb-2">
           <div className="flex items-center justify-between">
             <CardTitle className="text-lg flex items-center gap-2">
               {section.title}
-              {section.aiGenerated && (
+              {section.aiGenerated && viewMode === 'view' && (
                 <Badge variant="outline" className="text-xs">
                   <Sparkles className="h-3 w-3 mr-1" />
                   AI Generated
                 </Badge>
               )}
-              {hasDetails && (
+              {hasDetails && viewMode === 'view' && (
                 <Badge 
                   variant="secondary" 
                   className="text-xs cursor-pointer hover:bg-secondary/80 transition-colors"
@@ -243,8 +385,14 @@ export default function ReportPage({
                   View Reasoning
                 </Badge>
               )}
+              {sectionComments.length > 0 && (
+                <Badge variant="secondary" className="text-xs bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                  <MessageSquare className="h-3 w-3 mr-1" />
+                  {sectionComments.length} comment{sectionComments.length > 1 ? 's' : ''}
+                </Badge>
+              )}
             </CardTitle>
-            {!isEditing && (
+            {viewMode === 'view' && (
               <div className="flex items-center gap-1">
                 {hasDetails && (
                   <Button
@@ -278,36 +426,15 @@ export default function ReportPage({
           </div>
         </CardHeader>
         <CardContent>
-          {isEditing ? (
-            <div className="space-y-3">
-              <Textarea
-                value={editContent}
-                onChange={(e) => setEditContent(e.target.value)}
-                rows={15}
-                className="font-mono text-sm"
-              />
-              <div className="flex gap-2">
-                <Button onClick={saveSection} disabled={saving} size="sm">
-                  {saving ? (
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  ) : (
-                    <Check className="h-4 w-4 mr-2" />
-                  )}
-                  Save
-                </Button>
-                <Button variant="outline" onClick={cancelEditing} size="sm">
-                  <X className="h-4 w-4 mr-2" />
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <SentenceWithRationale
-              content={section.content}
-              sentenceRationales={section.sentenceRationales}
-              onSentenceClick={(rationale) => handleSentenceClick(rationale, section)}
-            />
-          )}
+          <SentenceWithRationale
+            content={section.content}
+            sentenceRationales={section.sentenceRationales}
+            onSentenceClick={(rationale) => handleSentenceClick(rationale, section)}
+            mode={viewMode}
+            reviewComments={sectionComments}
+            onAddComment={(text, id) => handleAddComment(text, id, sectionId)}
+            sectionId={sectionId}
+          />
         </CardContent>
       </Card>
     );
@@ -390,38 +517,120 @@ export default function ReportPage({
         </Button>
       </div>
 
-      {/* Report Content */}
-      <Tabs defaultValue="edit" className="w-full">
-        <TabsList className="mb-4">
-          <TabsTrigger value="edit">Edit</TabsTrigger>
-          <TabsTrigger value="preview">Preview</TabsTrigger>
-        </TabsList>
+      {/* Mode Toggle Bar */}
+      <div className="flex items-center justify-between mb-6 pb-4 border-b">
+        <div className="flex items-center gap-2">
+          <Button
+            variant={viewMode === 'view' ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => {
+              setViewMode('view');
+              setEditingSection(null);
+            }}
+          >
+            <Eye className="h-4 w-4 mr-2" />
+            View
+          </Button>
+          <Button
+            variant={viewMode === 'review' ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => {
+              setViewMode('review');
+              setEditingSection(null);
+            }}
+            className={viewMode === 'review' ? 'bg-blue-600 hover:bg-blue-700' : ''}
+          >
+            <MessageSquareText className="h-4 w-4 mr-2" />
+            Review
+            {reviewComments.length > 0 && (
+              <Badge variant="secondary" className="ml-2 bg-white/20 text-white">
+                {reviewComments.length}
+              </Badge>
+            )}
+          </Button>
+          <Button
+            variant={viewMode === 'edit' ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => setViewMode('edit')}
+          >
+            <Edit className="h-4 w-4 mr-2" />
+            Edit
+          </Button>
+        </div>
 
-        <TabsContent value="edit">
-          {sections.map(([id, section]) => renderSection(id, section))}
-        </TabsContent>
+        {/* Incorporate Comments Button - shown when there are review comments */}
+        {reviewComments.length > 0 && (
+          <Button
+            onClick={handleIncorporateComments}
+            disabled={incorporatingComments}
+            className="bg-green-600 hover:bg-green-700"
+          >
+            {incorporatingComments ? (
+              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+            ) : (
+              <Wand2 className="h-4 w-4 mr-2" />
+            )}
+            Incorporate Review Comments ({reviewComments.length})
+          </Button>
+        )}
+      </div>
 
-        <TabsContent value="preview">
-          <Card>
-            <CardContent className="py-8 px-12">
-              <div className="max-w-3xl mx-auto">
-                <h1 className="text-2xl font-bold text-center mb-2">SUITABILITY REPORT</h1>
-                <p className="text-center text-muted-foreground mb-8">
-                  Client: {report.client.name}
+      {/* Review Mode Instructions */}
+      {viewMode === 'review' && (
+        <Card className="mb-6 bg-blue-50 dark:bg-blue-950/20 border-blue-200 dark:border-blue-800">
+          <CardContent className="py-4">
+            <div className="flex items-start gap-3">
+              <MessageSquareText className="h-5 w-5 text-blue-600 mt-0.5" />
+              <div>
+                <h3 className="font-medium text-blue-900 dark:text-blue-100">Review Mode</h3>
+                <p className="text-sm text-blue-700 dark:text-blue-300">
+                  Click on any sentence to add a review comment. Your comments will be used to improve the report when you click &quot;Incorporate Review Comments&quot;.
                 </p>
-
-                {sections.map(([id, section]) => (
-                  <div key={id} className="mb-8">
-                    <div className="prose prose-sm max-w-none dark:prose-invert">
-                      <ReactMarkdown>{section.content}</ReactMarkdown>
-                    </div>
-                  </div>
-                ))}
               </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Review Comments Panel - shown when there are comments */}
+      {reviewComments.length > 0 && viewMode === 'review' && (
+        <Card className="mb-6">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <MessageSquare className="h-4 w-4" />
+              Review Comments ({reviewComments.length})
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-2">
+            <div className="space-y-3 max-h-48 overflow-y-auto">
+              {reviewComments.map((comment) => (
+                <div 
+                  key={comment.id} 
+                  className="flex items-start gap-3 p-3 bg-muted/50 rounded-lg group"
+                >
+                  <div className="flex-1">
+                    <p className="text-xs text-muted-foreground italic mb-1">
+                      &ldquo;{comment.sentence.slice(0, 60)}...&rdquo;
+                    </p>
+                    <p className="text-sm">{comment.comment}</p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="opacity-0 group-hover:opacity-100 transition-opacity h-6 w-6 p-0"
+                    onClick={() => handleRemoveComment(comment.id)}
+                  >
+                    <Trash2 className="h-3 w-3 text-red-500" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Report Content */}
+      {sections.map(([id, section]) => renderSection(id, section))}
 
       {/* Version History Dialog */}
       <Dialog open={showVersions} onOpenChange={setShowVersions}>
@@ -476,6 +685,17 @@ export default function ReportPage({
           clientId={clientId}
         />
       )}
+
+      {/* Review Comment Dialog */}
+      <ReviewCommentPopover
+        isOpen={commentDialogOpen}
+        onClose={() => {
+          setCommentDialogOpen(false);
+          setPendingCommentSentence(null);
+        }}
+        onSubmit={handleSubmitComment}
+        sentenceText={pendingCommentSentence?.text || ''}
+      />
     </div>
   );
 }

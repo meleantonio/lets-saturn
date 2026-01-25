@@ -107,6 +107,18 @@ export interface SentenceRationale {
   confidence?: number; // 0-1 confidence score
 }
 
+// Review comment for a specific sentence
+export interface ReviewComment {
+  id: string; // Unique identifier for the comment
+  sentenceId: string; // ID of the sentence this comment is attached to
+  sectionId: string; // ID of the section containing the sentence
+  sentence: string; // The sentence text for reference
+  comment: string; // The review comment/feedback
+  createdAt: string; // Timestamp
+  createdBy?: string; // User who created the comment
+  resolved?: boolean; // Whether the comment has been addressed
+}
+
 // Content with sentence-level rationale
 export interface ContentWithRationale {
   rawContent: string; // The original markdown content

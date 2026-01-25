@@ -845,3 +845,150 @@ Each section prompt now explicitly requests rationale for FCA-required justifica
 - **Version control**: Prompt changes are visible in git history
 - **Separation of concerns**: Prompts separate from code logic
 - **FCA compliance**: Complete audit trail for all AI-generated content
+
+---
+
+## Session Date: 25 January 2026 (Part 4)
+
+### Feature: Improved Report Rendering with View/Review/Edit Modes
+
+#### Problem
+1. The report page had an unnecessary "Preview" tab that duplicated functionality
+2. Users wanted to see the rendered report directly with interactive features (sentence highlighting)
+3. There was no way for users to provide feedback on specific sentences like code review on GitHub
+
+#### Solution
+Implemented a new three-mode report viewing system with GitHub-style review comments:
+
+### New View Modes
+
+| Mode | Description | Interaction |
+|------|-------------|-------------|
+| **View** | Default mode showing rendered report with interactive sentence highlighting | Click sentences to see AI reasoning |
+| **Review** | Review mode for adding comments to specific sentences | Click any sentence to add a review comment |
+| **Edit** | Markdown editing mode | Click Edit button on any section to modify content |
+
+### Review Mode Features
+
+1. **Sentence-Level Comments**: Click on any sentence to add a review comment (like GitHub code review)
+2. **Comment Indicators**: Sentences with comments show a blue highlight and comment count badge
+3. **Review Comments Panel**: Shows all pending comments with ability to remove them
+4. **Incorporate Review Comments**: Button that sends all comments to AI to regenerate affected sections
+
+### How Review Mode Works
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant ReportPage
+    participant SentenceWithRationale
+    participant ReviewDialog
+    participant RegenerateAPI
+    participant Claude
+
+    User->>ReportPage: Click "Review" button
+    ReportPage->>ReportPage: Switch to review mode
+    User->>SentenceWithRationale: Click on sentence
+    SentenceWithRationale->>ReviewDialog: Open comment dialog
+    User->>ReviewDialog: Enter feedback
+    ReviewDialog->>ReportPage: Save comment to state
+    User->>ReportPage: Click "Incorporate Review Comments"
+    ReportPage->>RegenerateAPI: POST with review comments
+    RegenerateAPI->>Claude: Regenerate sections with feedback
+    Claude-->>RegenerateAPI: Updated content
+    RegenerateAPI-->>ReportPage: Success
+    ReportPage->>ReportPage: Clear comments, switch to view mode
+```
+
+### Files Created
+
+1. **`src/components/reports/ReviewCommentPopover.tsx`**
+   - Dialog component for adding review comments to sentences
+   - Shows the selected sentence and input for feedback
+   - Supports adding new comments
+
+### Files Modified
+
+1. **`src/types/index.ts`**
+   - Added `ReviewComment` interface with:
+     - `id` - Unique identifier
+     - `sentenceId` - Reference to the sentence
+     - `sectionId` - Reference to the section
+     - `sentence` - The sentence text
+     - `comment` - User's feedback
+     - `createdAt` - Timestamp
+     - `resolved` - Whether comment has been addressed
+
+2. **`src/components/reports/SentenceWithRationale.tsx`**
+   - Added `ViewMode` type export (`'view' | 'review' | 'edit'`)
+   - Added `mode`, `reviewComments`, `onAddComment`, `sectionId` props
+   - In review mode: all sentences are clickable to add comments
+   - In view mode: only sentences with rationales are interactive
+   - Visual indicators for sentences with comments (blue highlight, comment count)
+
+3. **`src/app/clients/[id]/reports/[reportId]/page.tsx`**
+   - Removed tabs (Edit/Preview) - replaced with unified view
+   - Added mode toggle bar with View/Review/Edit buttons
+   - Added review mode instructions panel
+   - Added review comments panel showing pending comments
+   - Added "Incorporate Review Comments" button
+   - State management for view mode and review comments
+   - Functions for adding, removing, and incorporating comments
+
+4. **`src/app/api/reports/[id]/regenerate/route.ts`**
+   - Added support for `incorporateReviewComments` flag
+   - Added support for `reviewComments` array in request body
+   - Groups comments by section and regenerates affected sections
+   - Builds context from review comments for Claude to incorporate feedback
+
+### User Experience
+
+1. **View Mode** (Default)
+   - See rendered report with interactive sentence highlighting
+   - Hover over sentences to see highlight, click to view AI reasoning
+   - Edit and regenerate buttons available for each section
+
+2. **Review Mode**
+   - Click "Review" button to enter review mode
+   - Blue instructions panel explains how to use
+   - Click any sentence to open comment dialog
+   - Enter feedback and submit
+   - Comments appear in panel at top
+   - Sentences with comments show blue highlight and count badge
+   - Click "Incorporate Review Comments" to regenerate
+
+3. **Edit Mode**
+   - Click "Edit" button to enter edit mode
+   - Each section shows Edit button
+   - Click to open markdown editor for that section
+   - Save or cancel changes
+
+### API Enhancement
+
+The `/api/reports/[id]/regenerate` endpoint now accepts:
+
+```typescript
+{
+  // Original single-section regeneration
+  sectionId?: string;
+  additionalContext?: string;
+  
+  // New review comments incorporation
+  incorporateReviewComments?: boolean;
+  reviewComments?: ReviewComment[];
+}
+```
+
+When `incorporateReviewComments` is true:
+1. Groups comments by section
+2. For each section with comments, builds context string
+3. Regenerates section with instructions to incorporate feedback
+4. Creates new version with change description
+
+### Benefits
+
+- **No more Preview tab**: Report is always rendered with full interactivity
+- **GitHub-style review**: Familiar workflow for commenting on specific content
+- **AI-assisted editing**: Comments are incorporated by AI, not manual editing
+- **Audit trail**: Each incorporation creates a new version with change log
+- **Efficient workflow**: Review multiple sections at once, then batch incorporate

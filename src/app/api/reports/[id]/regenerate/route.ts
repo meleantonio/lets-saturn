@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSeededPrisma } from '@/lib/db';
 import { regenerateSection, GenerateReportOptions, ClientData, RecommendationData, DocumentReference } from '@/lib/ai/generator';
-import { ReportContent } from '@/types';
+import { ReportContent, ReviewComment } from '@/types';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -13,11 +13,19 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     const prisma = await getSeededPrisma();
     const { id } = await params;
     const body = await request.json();
-    const { sectionId, additionalContext } = body;
+    const { sectionId, additionalContext, reviewComments, incorporateReviewComments } = body;
 
-    if (!sectionId) {
+    // Either sectionId or incorporateReviewComments with reviewComments is required
+    if (!sectionId && !incorporateReviewComments) {
       return NextResponse.json(
-        { success: false, error: 'Section ID is required' },
+        { success: false, error: 'Section ID or review comments are required' },
+        { status: 400 }
+      );
+    }
+
+    if (incorporateReviewComments && (!reviewComments || reviewComments.length === 0)) {
+      return NextResponse.json(
+        { success: false, error: 'Review comments are required when incorporating feedback' },
         { status: 400 }
       );
     }
@@ -118,10 +126,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       documents,
     };
 
-    // Regenerate the section
-    const regeneratedSection = await regenerateSection(sectionId, options, additionalContext);
-
-    // Update the content with the regenerated section
+    // Section key mapping
     const sectionKeyMap: Record<string, keyof ReportContent> = {
       'executive-summary': 'executiveSummary',
       'client-objectives': 'clientObjectives',
@@ -134,21 +139,92 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       'important-information': 'importantInformation',
     };
 
-    const sectionKey = sectionKeyMap[sectionId];
-    if (!sectionKey) {
-      return NextResponse.json(
-        { success: false, error: `Unknown section: ${sectionId}` },
-        { status: 400 }
-      );
-    }
-
-    // Create updated content
-    const updatedContent: ReportContent = {
-      ...currentContent,
-      [sectionKey]: regeneratedSection,
+    // Reverse mapping from camelCase to kebab-case
+    const reverseKeyMap: Record<string, string> = {
+      'executiveSummary': 'executive-summary',
+      'clientObjectives': 'client-objectives',
+      'relevantCircumstances': 'relevant-circumstances',
+      'riskProfile': 'risk-profile',
+      'recommendation': 'recommendation',
+      'costsAndCharges': 'costs-and-charges',
+      'risksAndDisadvantages': 'risks-and-disadvantages',
+      'nextSteps': 'next-steps',
+      'importantInformation': 'important-information',
     };
 
-    // Create a new version with the regenerated section
+    let updatedContent: ReportContent = { ...currentContent };
+    let changeDescription = '';
+
+    // Handle incorporating review comments
+    if (incorporateReviewComments && reviewComments) {
+      const typedComments = reviewComments as ReviewComment[];
+      
+      // Group comments by section
+      const commentsBySection: Record<string, ReviewComment[]> = {};
+      for (const comment of typedComments) {
+        if (!commentsBySection[comment.sectionId]) {
+          commentsBySection[comment.sectionId] = [];
+        }
+        commentsBySection[comment.sectionId].push(comment);
+      }
+
+      // Regenerate each section that has comments
+      const sectionsToRegenerate = Object.keys(commentsBySection);
+      
+      for (const camelSectionId of sectionsToRegenerate) {
+        const sectionComments = commentsBySection[camelSectionId];
+        const kebabSectionId = reverseKeyMap[camelSectionId] || camelSectionId;
+        
+        // Build context from review comments
+        const reviewContext = `
+IMPORTANT: The following review comments have been provided for this section. Please incorporate this feedback when regenerating:
+
+${sectionComments.map((c, i) => `
+Comment ${i + 1}:
+- Sentence: "${c.sentence}"
+- Feedback: "${c.comment}"
+`).join('\n')}
+
+Please address each comment by:
+1. Modifying the relevant sentences according to the feedback
+2. Maintaining the overall structure and flow of the section
+3. Preserving any factual information that shouldn't change
+4. Ensuring the revised content still meets regulatory requirements
+`;
+        
+        const regeneratedSection = await regenerateSection(kebabSectionId, options, reviewContext);
+        
+        const sectionKey = sectionKeyMap[kebabSectionId];
+        if (sectionKey) {
+          updatedContent = {
+            ...updatedContent,
+            [sectionKey]: regeneratedSection,
+          };
+        }
+      }
+
+      changeDescription = `Incorporated ${typedComments.length} review comment(s) across ${sectionsToRegenerate.length} section(s)`;
+    } else {
+      // Single section regeneration (original flow)
+      const regeneratedSection = await regenerateSection(sectionId, options, additionalContext);
+
+      const sectionKey = sectionKeyMap[sectionId];
+      if (!sectionKey) {
+        return NextResponse.json(
+          { success: false, error: `Unknown section: ${sectionId}` },
+          { status: 400 }
+        );
+      }
+
+      updatedContent = {
+        ...currentContent,
+        [sectionKey]: regeneratedSection,
+      };
+
+      changeDescription = `Regenerated section: ${regeneratedSection.title}`;
+    }
+
+    // Create a new version
     const newVersion = report.currentVersion + 1;
 
     await prisma.$transaction([
@@ -157,7 +233,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           reportId: id,
           version: newVersion,
           content: JSON.stringify(updatedContent),
-          changes: `Regenerated section: ${regeneratedSection.title}`,
+          changes: changeDescription,
           createdBy: 'AI Generator',
         },
       }),
@@ -189,7 +265,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       data: {
         ...updatedReport,
         content: latestContent,
-        regeneratedSection,
+        message: changeDescription,
       },
     });
   } catch (error) {
