@@ -340,3 +340,117 @@ This feature enhances transparency by showing users exactly why each sentence wa
 - **Verification**: Easily identify which client data supports each statement
 - **Editing**: Helps advisers know what to modify or keep
 - **Compliance**: Creates an audit trail for FCA requirements
+
+---
+
+## Session Date: 25 January 2026
+
+### Summary
+
+Implemented a comprehensive **FCA Compliance Checking Agent** that analyzes suitability reports against FCA guidelines from the FSA Investment Advice and Platforms Suitability and Disclosure Assessment Template.
+
+### Feature: AI Compliance Checking Agent
+
+The compliance agent verifies suitability reports follow FCA COBS 9 requirements and provides detailed comments in the sidebar of the report.
+
+#### Key Capabilities
+
+1. **Client Needs Analysis** - Verifies client objectives are properly documented and genuine
+2. **Risk Profile Matching** - Checks ATR/CFL reconciliation and investment alignment
+3. **Switching Justification** - Validates that switches are properly justified with cost-benefit analysis
+4. **Cost & Value Analysis** - Ensures additional costs are justified by clear client benefits
+5. **Disclosure Quality** - Verifies charges, risks, and terms are clearly communicated
+6. **Suitability Rationale** - Confirms explicit "because" reasoning links recommendations to client needs
+7. **Disadvantages Disclosure** - Checks that potential disadvantages are clearly explained
+
+#### FCA Assessment Ratings
+
+The agent provides overall ratings following the FSA template framework:
+- **Suitability**: suitable / unsuitable / unclear
+- **Disclosure**: acceptable / unacceptable / uncertain
+
+#### Implementation Details
+
+**New Types:**
+- `ComplianceSeverity` - critical, warning, info, pass
+- `ComplianceCategory` - Maps to FSA template sections (client_needs, risk_matching, switching_justification, cost_benefit, disclosure, suitability_rationale, disadvantages)
+- `ComplianceIssue` - Individual compliance issue with severity, description, FCA guidance, and recommendation
+- `SectionComplianceResult` - Per-section compliance results with score and issues
+- `ComplianceResult` - Complete compliance check result with overall status and FCA assessment summary
+
+**AI Agent (`compliance-checker.ts`):**
+- System prompt incorporating full FCA COBS 9 requirements and FSA template guidance
+- Section-by-section compliance analysis
+- Overall report assessment with suitability/disclosure ratings
+- Severity-based issue prioritization
+- Actionable recommendations for each issue
+
+**API Endpoint:**
+- `POST /api/reports/[id]/compliance` - Run compliance check
+- `GET /api/reports/[id]/compliance` - Get latest compliance result
+
+**UI Components:**
+- `ComplianceSidebar` - Three-tab interface:
+  - **Overview Tab**: Score, FCA assessment, issue summary, top recommendations
+  - **Issues Tab**: Expandable issue cards with severity, FCA guidance, and recommendations
+  - **Sections Tab**: Per-section navigation with status indicators
+
+**Report Page Integration:**
+- "Check Compliance" button in header
+- Per-section compliance status badges
+- Section highlighting when selected from sidebar
+- Seamless switching between reasoning and compliance sidebars
+
+**Database Schema:**
+- Added `ComplianceCheck` model to store compliance results with versioning
+
+### Files Created
+
+- `src/lib/ai/compliance-checker.ts` - Core compliance checking agent
+- `src/app/api/reports/[id]/compliance/route.ts` - Compliance API endpoints
+- `src/components/reports/ComplianceSidebar.tsx` - Compliance results sidebar
+
+### Files Modified
+
+- `src/types/index.ts` - Added compliance types and constants
+- `src/app/clients/[id]/reports/[reportId]/page.tsx` - Integrated compliance checking UI
+- `prisma/schema.prisma` - Added ComplianceCheck model
+
+### FCA Guidelines Incorporated
+
+Based on the FSA Investment Advice and Platforms Suitability and Disclosure Assessment Template:
+
+| Section | Check Area | Key Requirements |
+|---------|------------|------------------|
+| 1 | Client Needs Analysis | Genuine objectives, not generic statements |
+| 2 | Risk Matching | ATR/CFL reconciled, investments match profile |
+| 3 | Switching Justification | Benefits outweigh costs, penalties disclosed |
+| 4 | Cost & Value | Additional costs justified for this client |
+| 6 | Disclosure | Clear, fair, not misleading communication |
+| COBS 9.4.7R | Suitability Report | Why suitable, demands/needs, disadvantages |
+
+### User Experience
+
+1. Open any suitability report
+2. Click "Check Compliance" button
+3. AI analyzes each section against FCA requirements
+4. View results in sidebar:
+   - Overall compliance score (0-100)
+   - FCA assessment (suitable/unsuitable/unclear + acceptable/unacceptable/uncertain)
+   - Detailed issues by severity
+   - Section-by-section breakdown
+   - Actionable recommendations
+5. Click on issues to see:
+   - Specific text with the problem
+   - FCA guidance on what's required
+   - Recommendation for fixing
+6. Click on sections to highlight and navigate to them
+
+### Benefits
+
+- **Pre-submission Review**: Catch compliance issues before submitting reports
+- **Training Tool**: Learn FCA requirements through specific guidance
+- **Time Savings**: Automated first-pass compliance review
+- **Audit Trail**: Stored compliance check results for regulatory evidence
+- **Consistency**: Standardized compliance assessment across all reports
+- **Human Oversight**: AI provides guidance, human adviser makes final decisions

@@ -43,15 +43,16 @@ model Document {
 }
 
 model Report {
-  id             String          @id @default(cuid())
-  clientId       String
-  client         Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  title          String
-  status         String          @default("draft") // draft, review, approved, final
-  currentVersion Int             @default(1)
-  versions       ReportVersion[]
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
+  id               String            @id @default(cuid())
+  clientId         String
+  client           Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  title            String
+  status           String            @default("draft") // draft, review, approved, final
+  currentVersion   Int               @default(1)
+  versions         ReportVersion[]
+  complianceChecks ComplianceCheck[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 }
 
 model ReportVersion {
@@ -63,4 +64,21 @@ model ReportVersion {
   changes     String?  // Description of what changed from previous version
   createdBy   String?  // Adviser name/id who made the change
   createdAt   DateTime @default(now())
+}
+
+model ComplianceCheck {
+  id              String   @id @default(cuid())
+  reportId        String
+  report          Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  reportVersion   Int      // Which version of the report was checked
+  overallStatus   String   // critical, warning, info, pass
+  overallScore    Int      // 0-100 compliance score
+  summary         String   // Brief summary of the compliance check
+  suitability     String   // suitable, unsuitable, unclear
+  disclosure      String   // acceptable, unacceptable, uncertain
+  totalCritical   Int      // Count of critical issues
+  totalWarning    Int      // Count of warning issues
+  totalInfo       Int      // Count of info issues
+  results         String   // Full JSON of ComplianceResult
+  createdAt       DateTime @default(now())
 }
