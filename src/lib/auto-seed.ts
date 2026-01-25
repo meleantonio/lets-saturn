@@ -18,14 +18,21 @@ export async function ensureSeeded(prisma: PrismaClient): Promise<void> {
   // Check if database has any clients
   try {
     const clientCount = await prisma.client.count();
+    console.log(`Database check: found ${clientCount} existing clients`);
     if (clientCount > 0) {
       // Database already has data
       return;
     }
-  } catch (error) {
+  } catch (error: unknown) {
     // Table might not exist yet - need to run migrations
-    console.error('Database check failed, may need migrations:', error);
-    return;
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    console.error('Database check failed, may need migrations:', errorMessage);
+    // Don't return - try to seed anyway in case the error is transient
+    // The seeding will fail gracefully if tables don't exist
+    if (errorMessage.includes('does not exist') || errorMessage.includes('relation')) {
+      console.log('Tables may not exist yet - skipping auto-seed');
+      return;
+    }
   }
 
   // Start seeding
@@ -34,10 +41,14 @@ export async function ensureSeeded(prisma: PrismaClient): Promise<void> {
   }
 
   isSeeding = true;
+  console.log('Starting database auto-seed...');
   seedingPromise = seedDatabase(prisma);
 
   try {
     await seedingPromise;
+    console.log('Database auto-seed completed successfully');
+  } catch (error) {
+    console.error('Database auto-seed failed:', error);
   } finally {
     isSeeding = false;
     seedingPromise = null;

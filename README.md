@@ -14,7 +14,7 @@ lets-saturn is an AI-powered platform for generating FCA-compliant suitability r
 
 - **Framework**: Next.js 16 with App Router (TypeScript)
 - **UI**: Tailwind CSS + shadcn/ui
-- **Database**: SQLite via Prisma (upgradeable to Postgres for production)
+- **Database**: PostgreSQL via Prisma (Supabase for production)
 - **AI**: Anthropic Claude API
 - **Deployment**: Vercel
 
@@ -44,22 +44,43 @@ npm install
 cp .env.example .env
 ```
 
-Edit `.env` and add your Anthropic API key:
+4. Configure your database:
+
+**Option A: Use Supabase (Recommended)**
+- Create a free Supabase project at [supabase.com](https://supabase.com)
+- Click the "Connect" button in your project dashboard
+- Get both connection strings and update `.env`:
+```
+# Transaction pooler (port 6543) - for your app
+DATABASE_URL="postgres://postgres.[PROJECT-REF]:[PASSWORD]@aws-0-[REGION].pooler.supabase.com:6543/postgres?pgbouncer=true"
+
+# Direct connection - for Prisma CLI (migrations)
+DIRECT_URL="postgresql://postgres:[PASSWORD]@db.[PROJECT-REF].supabase.co:5432/postgres"
+```
+
+**Option B: Use local PostgreSQL**
+```
+DATABASE_URL="postgresql://user:password@localhost:5432/lets_saturn"
+DIRECT_URL="postgresql://user:password@localhost:5432/lets_saturn"
+```
+
+5. Add your Anthropic API key:
 ```
 ANTHROPIC_API_KEY="your-api-key-here"
 ```
 
-4. Initialize the database:
+6. Push the schema to your database:
 ```bash
-npx prisma migrate dev
+npx prisma db push
 ```
 
-5. (Optional) Seed with test data:
+7. (Optional) Seed with test data:
 ```bash
 npm run db:seed
 ```
+Note: The app will auto-seed on first request if the database is empty.
 
-6. Start the development server:
+8. Start the development server:
 ```bash
 npm run dev
 ```
@@ -100,7 +121,21 @@ lets-saturn/
 └── uploads/             # Uploaded client files
 ```
 
-## Deployment to Vercel
+## Deployment to Vercel with Supabase
+
+### Step 1: Create a Supabase Project
+
+1. Go to [supabase.com](https://supabase.com) and create a new project
+2. Wait for the database to be provisioned (takes ~2 minutes)
+
+### Step 2: Get Database Connection Strings
+
+1. In your Supabase project, click the **Connect** button (top right)
+2. You'll need TWO different connection strings:
+   - **Transaction pooler** (port 6543): Use for `DATABASE_URL` - add `?pgbouncer=true`
+   - **Direct connection** (uses `db.` subdomain, port 5432): Use for `DIRECT_URL`
+
+### Step 3: Deploy to Vercel
 
 1. Push your code to GitHub
 
@@ -108,13 +143,33 @@ lets-saturn/
    - Go to [vercel.com](https://vercel.com)
    - Import your repository
    - Add environment variables:
-     - `DATABASE_URL`: Use Vercel Postgres or another hosted database
+     - `DATABASE_URL`: Transaction pooler connection (port 6543)
+       ```
+       postgres://postgres.[PROJECT-REF]:[PASSWORD]@aws-0-[REGION].pooler.supabase.com:6543/postgres?pgbouncer=true
+       ```
+     - `DIRECT_URL`: Direct database connection (for migrations)
+       ```
+       postgresql://postgres:[PASSWORD]@db.[PROJECT-REF].supabase.co:5432/postgres
+       ```
      - `ANTHROPIC_API_KEY`: Your Claude API key
 
-3. For production, switch to Vercel Postgres:
-   - Create a Postgres database in Vercel
-   - Update the DATABASE_URL
-   - Update `prisma/schema.prisma` to use `provider = "postgresql"`
+3. Deploy! The build command will automatically:
+   - Generate Prisma client
+   - Push schema to Supabase (`prisma db push`)
+   - Build the Next.js app
+
+4. The first request will auto-seed demo clients if the database is empty
+
+### Database Auto-Seeding
+
+The application automatically seeds 5 demo clients on first launch:
+- Sarah and James Mitchell
+- Alt Salman
+- Margaret Chen
+- Raj and Priya Patel
+- Dr. Robert Williams
+
+This happens automatically in production when the database is empty - no manual seeding required!
 
 ## API Routes
 

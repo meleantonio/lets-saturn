@@ -413,3 +413,92 @@ Implemented automatic database seeding that occurs when the first API request is
 ### Files Modified
 - `src/lib/db.ts` - Added `getSeededPrisma()` function
 - All API routes (10 files) - Changed to use `getSeededPrisma()`
+
+---
+
+## Session Date: 25 January 2026 (Part 6)
+
+### Issue Fixed: SQLite doesn't work on Vercel production
+
+**Problem**: Users couldn't create clients or see demo client profiles in the Vercel production deployment.
+
+**Root Cause**: 
+The application was using SQLite (`file:./dev.db`) which is incompatible with Vercel's serverless architecture:
+1. Vercel serverless functions have a **read-only filesystem** (except ephemeral `/tmp`)
+2. Each function invocation has an **isolated filesystem** - data doesn't persist between requests
+3. The `dev.db` file was never deployed (it's in `.gitignore`)
+4. Even the auto-seeding feature couldn't help because any data written would be lost after the function completed
+
+### Solution: Migrate to Supabase PostgreSQL
+
+Switched from SQLite to Supabase PostgreSQL for production database hosting.
+
+**Changes Made:**
+
+1. **Updated `prisma/schema.prisma`**
+   - Changed provider from `"sqlite"` to `"postgresql"`
+   - Added `directUrl` for migrations (bypasses connection pooler)
+   ```prisma
+   datasource db {
+     provider  = "postgresql"
+     url       = env("DATABASE_URL")
+     directUrl = env("DIRECT_URL")
+   }
+   ```
+
+2. **Updated `.env.example`**
+   - Added Supabase connection string templates
+   - Documented both `DATABASE_URL` (pooler, port 6543) and `DIRECT_URL` (direct, port 5432)
+   - Added clear instructions for getting credentials from Supabase dashboard
+
+3. **Updated `vercel.json`**
+   - Changed build command to include schema push:
+   ```json
+   "buildCommand": "npx prisma generate && npx prisma db push && npm run build"
+   ```
+
+4. **Enhanced `src/lib/auto-seed.ts`**
+   - Added better error logging and handling for PostgreSQL
+   - Improved detection of missing tables vs. connection errors
+
+5. **Updated `README.md`**
+   - Updated tech stack to reflect PostgreSQL
+   - Added comprehensive Supabase setup instructions
+   - Documented step-by-step Vercel deployment process
+   - Added environment variable configuration guide
+
+### Environment Variables Required for Vercel
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `DATABASE_URL` | Transaction pooler (port 6543) | `postgres://postgres.[ref]:[pass]@aws-0-[region].pooler.supabase.com:6543/postgres?pgbouncer=true` |
+| `DIRECT_URL` | Direct database connection | `postgresql://postgres:[pass]@db.[ref].supabase.co:5432/postgres` |
+| `ANTHROPIC_API_KEY` | Claude API key | `sk-ant-...` |
+
+**Important**: The `DIRECT_URL` uses the direct database host (`db.[ref].supabase.co`), NOT the pooler host. This is required for Prisma CLI operations like migrations and `db push`.
+
+### Deployment Steps
+
+1. Create a Supabase project at [supabase.com](https://supabase.com)
+2. Get connection strings from Project Settings → Database
+3. Add environment variables in Vercel dashboard
+4. Deploy - the build command will:
+   - Generate Prisma client
+   - Push schema to Supabase
+   - Build Next.js app
+5. First request auto-seeds demo clients if database is empty
+
+### Why Supabase?
+
+- **Free tier**: Generous free tier suitable for demos
+- **PostgreSQL**: Full Postgres compatibility
+- **Connection pooler**: Built-in PgBouncer for serverless connections
+- **Vercel integration**: Works seamlessly with Vercel's serverless functions
+- **Dashboard**: Easy database inspection and management
+
+### Files Modified
+- `prisma/schema.prisma` - PostgreSQL provider + directUrl
+- `.env.example` - Supabase connection templates
+- `vercel.json` - Added `prisma db push` to build
+- `src/lib/auto-seed.ts` - Enhanced error handling
+- `README.md` - Full Supabase deployment documentation
