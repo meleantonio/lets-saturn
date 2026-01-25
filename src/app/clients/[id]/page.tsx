@@ -4,9 +4,10 @@ import { useState, useEffect, use } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   Dialog,
   DialogContent,
@@ -39,6 +40,9 @@ import {
   ExternalLink,
   Sparkles,
   Loader2,
+  Brain,
+  AlertCircle,
+  CheckCircle2,
 } from 'lucide-react';
 
 interface Document {
@@ -85,6 +89,9 @@ export default function ClientDetailPage({ params }: { params: Promise<{ id: str
   const [parsingDocId, setParsingDocId] = useState<string | null>(null);
   const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
   const [parsingAll, setParsingAll] = useState(false);
+  const [generatingReport, setGeneratingReport] = useState(false);
+  const [generationError, setGenerationError] = useState<string | null>(null);
+  const [generationProgress, setGenerationProgress] = useState<string>('');
 
   useEffect(() => {
     fetchClient();
@@ -214,6 +221,53 @@ export default function ClientDetailPage({ params }: { params: Promise<{ id: str
       alert('Failed to parse documents');
     } finally {
       setParsingAll(false);
+    }
+  };
+
+  const handleGenerateReport = async () => {
+    if (!client) return;
+
+    // Check if we have parsed documents
+    const parsedDocs = client.documents.filter(d => d.isParsed);
+    if (parsedDocs.length === 0) {
+      setGenerationError('Please parse at least one document before generating a report.');
+      return;
+    }
+
+    setGeneratingReport(true);
+    setGenerationError(null);
+    setGenerationProgress('Analyzing client data with Claude Opus 4.5...');
+
+    try {
+      const response = await fetch(`/api/clients/${id}/generate-report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          adviserName: 'David Thompson',
+          firmName: 'Financial Planning Ltd',
+          fcaNumber: '123456',
+          meetingDate: new Date().toISOString().split('T')[0],
+        }),
+      });
+
+      const result = await response.json();
+
+      if (result.success) {
+        setGenerationProgress('Report generated! Redirecting...');
+        // Navigate to the new report
+        router.push(`/clients/${id}/reports/${result.data.report.id}`);
+      } else {
+        setGenerationError(result.error || 'Failed to generate report');
+        if (result.requiresData) {
+          setGenerationError('Please upload and parse documents before generating a report.');
+        }
+      }
+    } catch (error) {
+      console.error('Error generating report:', error);
+      setGenerationError(error instanceof Error ? error.message : 'Failed to generate report');
+    } finally {
+      setGeneratingReport(false);
+      setGenerationProgress('');
     }
   };
 
@@ -492,25 +546,87 @@ export default function ClientDetailPage({ params }: { params: Promise<{ id: str
         <TabsContent value="reports" className="mt-4">
           <div className="flex justify-between items-center mb-4">
             <h3 className="font-semibold">Suitability Reports</h3>
-            <Link href={`/clients/${id}/reports/new`}>
-              <Button size="sm">
-                <Plus className="h-4 w-4 mr-2" />
-                Generate Report
-              </Button>
-            </Link>
+            <Button 
+              size="sm" 
+              onClick={handleGenerateReport}
+              disabled={generatingReport}
+            >
+              {generatingReport ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  Generating...
+                </>
+              ) : (
+                <>
+                  <Brain className="h-4 w-4 mr-2" />
+                  Generate Report
+                </>
+              )}
+            </Button>
           </div>
+
+          {/* Generation Progress */}
+          {generatingReport && (
+            <Card className="mb-4 border-primary/50 bg-primary/5">
+              <CardContent className="py-4">
+                <div className="flex items-center gap-3">
+                  <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                  <div>
+                    <p className="font-medium">Generating Report with AI Deep Analysis</p>
+                    <p className="text-sm text-muted-foreground">{generationProgress}</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Generation Error */}
+          {generationError && (
+            <Alert variant="destructive" className="mb-4">
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription>{generationError}</AlertDescription>
+            </Alert>
+          )}
 
           {client.reports.length === 0 ? (
             <Card>
               <CardContent className="py-12 text-center">
                 <FileText className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-                <p className="text-muted-foreground mb-4">No reports generated yet</p>
-                <Link href={`/clients/${id}/reports/new`}>
-                  <Button variant="outline">
-                    <Plus className="h-4 w-4 mr-2" />
-                    Generate First Report
-                  </Button>
-                </Link>
+                <p className="text-muted-foreground mb-2">No reports generated yet</p>
+                <p className="text-sm text-muted-foreground mb-4">
+                  {client.documents.filter(d => d.isParsed).length === 0 
+                    ? 'Upload and parse documents first, then generate a report.'
+                    : 'Click below to analyze client data and generate a suitability report using AI.'}
+                </p>
+                <Button 
+                  variant="outline"
+                  onClick={handleGenerateReport}
+                  disabled={generatingReport || client.documents.filter(d => d.isParsed).length === 0}
+                >
+                  {generatingReport ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Generating...
+                    </>
+                  ) : (
+                    <>
+                      <Brain className="h-4 w-4 mr-2" />
+                      Generate Report with AI Analysis
+                    </>
+                  )}
+                </Button>
+                {client.documents.filter(d => d.isParsed).length === 0 && client.documents.length > 0 && (
+                  <p className="text-xs text-muted-foreground mt-2">
+                    You have {client.documents.length} document(s) but none are parsed yet.{' '}
+                    <button 
+                      className="text-primary hover:underline"
+                      onClick={handleParseAll}
+                      disabled={parsingAll}
+                    >
+                      Parse all documents
+                    </button>
+                  </p>
+                )}
               </CardContent>
             </Card>
           ) : (

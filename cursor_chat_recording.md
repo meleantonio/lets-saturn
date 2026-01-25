@@ -502,3 +502,235 @@ Switched from SQLite to Supabase PostgreSQL for production database hosting.
 - `vercel.json` - Added `prisma db push` to build
 - `src/lib/auto-seed.ts` - Enhanced error handling
 - `README.md` - Full Supabase deployment documentation
+
+---
+
+## Session Date: 25 January 2026
+
+### Feature: AI-Powered Recommendation Suggestions
+
+#### Problem
+When users clicked "Generate Report" or "Generate First Report", they were shown a form with hardcoded default values (SIPP, Transact, £100,000, etc.) that were not based on the client's actual data. The Claude API was only called after the user submitted the form, not to help fill it.
+
+#### Solution
+Implemented an AI-powered recommendation suggestion feature that analyzes client documents and profile to suggest appropriate recommendation parameters before the user generates a report.
+
+### New Files Created
+
+1. **`src/app/api/clients/[id]/suggest-recommendation/route.ts`**
+   - GET endpoint that fetches client data and calls Claude to suggest recommendations
+   - Returns structured suggestion with confidence levels and reasoning
+   - Handles cases where client has no parsed data
+
+### Files Modified
+
+1. **`src/lib/ai/generator.ts`**
+   - Added `SuggestedRecommendation` interface with fields for each recommendation parameter plus reasoning
+   - Added `suggestRecommendation()` function that:
+     - Analyzes client objectives, financial facts, risk profile, and constraints
+     - Calls Claude with a structured prompt to suggest product type, provider, amount, investment strategy, risk level, and charges
+     - Returns JSON with suggested values and explanations for each
+
+2. **`src/app/clients/[id]/reports/new/page.tsx`**
+   - Complete rewrite to support AI suggestions
+   - Fetches AI suggestion on page load when client has parsed data
+   - Shows loading state with "Analyzing client data..." message
+   - Pre-fills form with AI-suggested values
+   - Visual indicators showing which fields are AI-suggested vs manually modified
+   - Clickable AI badges that expand to show reasoning for each suggestion
+   - Data quality indicators showing what client data was available
+   - Warning display for any concerns or data gaps identified by AI
+   - Confidence percentage badge showing overall suggestion confidence
+
+### UX Features
+
+- **AI Badge**: Purple badge with sparkle icon next to AI-suggested fields
+- **Modified Badge**: Outline badge showing when user has overridden AI suggestion
+- **Expandable Reasoning**: Click AI badge to see why that value was suggested
+- **Data Quality Panel**: Shows checkmarks for available data (objectives, financial facts, risk profile)
+- **Warning Panel**: Displays any concerns or data gaps that need attention
+- **Confidence Score**: Overall percentage showing how confident AI is in the suggestion
+- **Summary Card**: 2-3 sentence explanation of the recommendation and why it's suitable
+
+### How It Works
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant NewReportPage
+    participant SuggestAPI as /api/clients/[id]/suggest-recommendation
+    participant Claude
+    participant Database
+
+    User->>NewReportPage: Click "Generate Report"
+    NewReportPage->>SuggestAPI: GET request
+    SuggestAPI->>Database: Fetch client + documents
+    SuggestAPI->>Claude: Analyze data, suggest recommendation
+    Claude-->>SuggestAPI: Return structured suggestion
+    SuggestAPI-->>NewReportPage: Return SuggestedRecommendation
+    NewReportPage->>NewReportPage: Pre-fill form fields
+    User->>NewReportPage: Review, edit, submit
+```
+
+### Key Data Analyzed
+
+- **Client Objectives**: Goals, timeframes, target amounts, priority levels
+- **Financial Facts**: Income, assets, existing products, liabilities
+- **Risk Statements**: Attitude to Risk (ATR), Capacity for Loss (CFL)
+- **Constraints**: Client concerns and limitations
+- **Client Quotes**: Direct quotes from meetings/documents
+
+### Error Handling
+
+- Returns empty suggestion with warning if no parsed data available
+- Falls back to manual input mode if AI analysis fails
+- Shows specific warnings for missing data types
+
+---
+
+## Session Update: 25 January 2026 (Part 2)
+
+### Major Refactor: Direct AI Report Generation
+
+#### Problem with Previous Implementation
+The previous implementation still required users to fill out a form with recommendation details. While the form was pre-filled with AI suggestions, this intermediate step was unnecessary. The user wanted the AI to perform a complete analysis and generate the report directly, skipping the form entirely.
+
+#### Solution: Claude Opus 4.5 with Extended Thinking
+
+Implemented a completely new workflow that:
+1. Uses Claude Opus 4.5 (the most capable model) with Extended Thinking mode
+2. Performs deep analysis of all client data to determine appropriate recommendations
+3. Supports multiple recommendations if the client's situation requires it
+4. Generates the complete report directly without any intermediate form
+
+### New Architecture
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant ClientPage
+    participant GenerateAPI as /api/clients/[id]/generate-report
+    participant ClaudeOpus as Claude Opus 4.5
+    participant Database
+
+    User->>ClientPage: Click "Generate Report"
+    ClientPage->>GenerateAPI: POST request
+    GenerateAPI->>Database: Fetch client + all documents
+    GenerateAPI->>ClaudeOpus: Deep analysis with Extended Thinking
+    Note right of ClaudeOpus: 16k token thinking budget<br/>Analyzes objectives, facts,<br/>risk profile, constraints
+    ClaudeOpus-->>GenerateAPI: ComprehensiveAnalysis with recommendations
+    GenerateAPI->>GenerateAPI: Generate all report sections
+    GenerateAPI->>Database: Save report
+    GenerateAPI-->>ClientPage: Return report ID
+    ClientPage->>ClientPage: Navigate to report
+```
+
+### Files Created
+
+1. **`src/app/api/clients/[id]/generate-report/route.ts`**
+   - POST endpoint that generates reports directly
+   - No form input required - analyzes client data automatically
+   - Returns report ID and analysis summary
+
+### Files Modified
+
+1. **`src/lib/ai/claude.ts`**
+   - Added `CLAUDE_OPUS` constant for model selection
+   - Added `sendMessageWithThinking()` function for Extended Thinking mode
+   - Extended Thinking uses up to 16k tokens for deep reasoning
+
+2. **`src/lib/ai/generator.ts`**
+   - Added `ComprehensiveAnalysis` interface supporting multiple recommendations
+   - Added `analyzeClientComprehensively()` using Extended Thinking for deep analysis
+   - Added `generateReportDirectly()` that combines analysis + report generation
+   - Added specialized section generators that use analysis context:
+     - `generateExecutiveSummaryWithAnalysis()`
+     - `generateRiskProfileWithAnalysis()`
+     - `generateRecommendationWithAnalysis()` - supports multiple recommendations
+     - `generateCostsAndChargesWithAnalysis()` - combined costs for all recs
+     - `generateRisksWithAnalysis()`
+
+3. **`src/app/clients/[id]/page.tsx`**
+   - Added "Generate Report" button that calls the direct generation endpoint
+   - Added loading state with progress messages
+   - Added error handling for insufficient data
+   - Removed navigation to form page
+
+4. **`src/app/clients/[id]/reports/new/page.tsx`**
+   - Simplified to redirect to client page
+   - Form-based approach replaced with AI-first workflow
+
+### Key Features
+
+#### Extended Thinking Mode
+- Uses Claude Opus 4.5 with 16k token thinking budget
+- Deep reasoning about client circumstances before making recommendations
+- Thinking process stored for transparency and audit trail
+
+#### Multiple Recommendations Support
+- Analysis can return multiple recommendations (primary, secondary, tertiary)
+- Each recommendation has:
+  - Product type, provider, amount, strategy, risk level, charges
+  - Detailed rationale and suitability statement
+  - Specific risks for that recommendation
+  - Alternatives considered and why not chosen
+
+#### Comprehensive Risk Assessment
+- Separate ATR (Attitude to Risk) and CFL (Capacity for Loss) analysis
+- Uses the LOWER of the two per FCA requirements
+- Clear rationale for effective risk level
+
+#### Existing Arrangements Analysis
+- Identifies products to retain vs transfer
+- Documents features lost and benefits gained
+- Supports pension consolidation and similar complex advice
+
+### ComprehensiveAnalysis Interface
+
+```typescript
+interface ComprehensiveAnalysis {
+  clientSummary: {
+    name: string;
+    age?: number;
+    lifestage: string;
+    primaryConcerns: string[];
+    keyObjectives: string[];
+  };
+  riskAssessment: {
+    attitudeToRisk: string;
+    capacityForLoss: string;
+    effectiveRiskLevel: string; // Lower of ATR and CFL
+    effectiveRiskRationale: string;
+  };
+  recommendations: Array<{
+    id: string;
+    priority: 'primary' | 'secondary' | 'tertiary';
+    productType: string;
+    provider: string;
+    amount: number;
+    investmentStrategy: string;
+    riskLevel: string;
+    charges: { platform, fund, adviser, total };
+    rationale: string;
+    suitabilityStatement: string;
+    risks: string[];
+    alternatives: Array<{ description, whyNotChosen }>;
+  }>;
+  existingArrangementsAnalysis?: { ... };
+  overallStrategy: string;
+  keyRisks: string[];
+  dataGaps: string[];
+  confidence: number;
+  thinkingProcess?: string; // Extended thinking output
+}
+```
+
+### User Flow (New)
+
+1. User navigates to client page
+2. User clicks "Generate Report" button
+3. System shows "Analyzing client data with Claude Opus 4.5..."
+4. AI performs deep analysis (may take 30-60 seconds)
+5. Report is generated with all sections
+6. User is redirected directly to the report viewer
+7. User can review, edit, and approve the report
