@@ -992,3 +992,177 @@ When `incorporateReviewComments` is true:
 - **AI-assisted editing**: Comments are incorporated by AI, not manual editing
 - **Audit trail**: Each incorporation creates a new version with change log
 - **Efficient workflow**: Review multiple sections at once, then batch incorporate
+
+---
+
+## Session Date: 25 January 2026 (Part 5)
+
+### Feature: GitHub-Style Version Diff Comparison & PDF Export with Legal Requirements
+
+#### Problem
+1. When a report has multiple versions, there was no way to compare changes between versions
+2. Once a report was finalized, there was no way to generate a professional PDF with all the required legal disclosures
+3. Users needed a way to send the final report to clients
+
+#### Solution
+Implemented two major features:
+
+### 1. Version Diff Comparison (GitHub-Style)
+
+A side-by-side diff view that allows users to compare any two versions of a report.
+
+#### Features
+- **Version Selectors**: Two dropdowns to select "Compare Version X with Version Y"
+- **Side-by-Side Layout**: Each section shown with old content on left, new content on right
+- **Diff Highlighting**: 
+  - Green background for added text
+  - Red background with strikethrough for removed text
+  - Word-level diff precision using the `diff` library
+- **Change Statistics**: Shows number of words added/removed per section and overall
+- **Section-by-Section**: Each report section compared independently
+- **Toggle Button**: "Compare Versions" button in the mode bar to switch between normal view and diff view
+
+#### Files Created
+- `src/components/reports/VersionDiffView.tsx` - Main diff comparison component
+- `src/components/ui/select.tsx` - shadcn/ui Select component for version dropdowns
+
+#### Dependencies Added
+- `diff` - Text comparison library for computing word-level diffs
+- `@radix-ui/react-select` - Select dropdown primitive
+
+### 2. PDF Export with Legal Requirements
+
+Professional PDF generation that includes all FCA-required legal disclosures.
+
+#### Features
+- **Complete Report Content**: All sections rendered in professional PDF format
+- **Header on Every Page**: Client name, report date, adviser name, firm details, FCA number
+- **Legal Sections**: 
+  - Regulatory Status (FCA authorization)
+  - FSCS Compensation Coverage (up to £85,000)
+  - Investment Risk Warning (highlighted box)
+  - Complaints Procedure (including FOS reference)
+  - Cancellation Rights
+  - Document Retention Notice
+  - Data Protection Statement
+- **Signature Section**:
+  - Client acknowledgement with signature line
+  - Adviser declaration with signature line
+  - Date fields
+- **Professional Styling**: 
+  - A4 format
+  - Page numbers
+  - Footer with firm details on every page
+  - Blue accent color scheme
+
+#### Files Created
+- `src/lib/pdf/legal-content.ts` - All legal text constants with template functions
+- `src/lib/pdf/report-template.tsx` - React-PDF template with all components
+- `src/app/api/reports/[id]/pdf/route.ts` - API endpoint for PDF generation
+
+#### Dependencies Added
+- `@react-pdf/renderer` - React-based PDF generation library
+
+### 3. Send to Client UI
+
+When a report status is set to "final", a banner appears with options to send to the client.
+
+#### Features
+- **Conditional Display**: Only shows when `report.status === 'final'`
+- **Download PDF Button**: Generates and downloads the PDF with all legal requirements
+- **Email to Client Button**: Opens email client with pre-filled subject and body
+- **Professional Banner**: Green gradient banner with checkmark icon
+
+#### UI Elements Added to Report Page
+- "Compare Versions" toggle button in the mode bar
+- Green "Report Finalized" banner when status is final
+- "Download PDF" button with loading state
+- "Email to Client" button
+
+### Implementation Details
+
+#### Legal Content Structure
+```typescript
+interface FirmDetails {
+  firmName: string;
+  fcaNumber: string;
+  address?: string;
+  phone?: string;
+  email?: string;
+  website?: string;
+}
+
+const LEGAL_CONTENT = {
+  regulatoryStatus: (firm) => `...`,
+  complaintsProcess: (firm) => `...`,
+  fscsCompensation: `...`,
+  investmentRiskWarning: `...`,
+  cancellationRights: `...`,
+  documentRetention: `...`,
+  dataProtection: (firm) => `...`,
+  basisOfAdvice: (date) => `...`,
+};
+```
+
+#### PDF API Response
+- Returns PDF binary with `Content-Type: application/pdf`
+- Sets `Content-Disposition: attachment` for download
+- Filename format: `{ClientName}_{ReportTitle}_v{Version}.pdf`
+
+#### Environment Variables for Firm Details
+- `NEXT_PUBLIC_FIRM_NAME`
+- `NEXT_PUBLIC_FCA_NUMBER`
+- `NEXT_PUBLIC_FIRM_ADDRESS`
+- `NEXT_PUBLIC_FIRM_PHONE`
+- `NEXT_PUBLIC_FIRM_EMAIL`
+- `NEXT_PUBLIC_FIRM_WEBSITE`
+
+### Files Modified
+- `src/app/clients/[id]/reports/[reportId]/page.tsx`:
+  - Added VersionDiffView import and integration
+  - Added Compare Versions toggle button
+  - Added showDiffView state
+  - Added Send to Client banner with Download PDF and Email buttons
+  - Added handleDownloadPdf and handleEmailClient functions
+  - New icons: GitCompare, Download, Mail, Send, CheckCircle2
+
+### User Flow
+
+#### Version Comparison
+1. Navigate to any report with multiple versions
+2. Click "Compare Versions" button in the mode bar
+3. Select the two versions to compare using dropdowns
+4. View side-by-side diff with highlighted changes
+5. See statistics showing words added/removed per section
+
+#### PDF Export
+1. Set report status to "Final" using the status dropdown
+2. Green "Report Finalized" banner appears
+3. Click "Download PDF" to generate and download the report
+4. Or click "Email to Client" to open email with pre-filled content
+
+### Legal Requirements Included in PDF
+
+Based on FCA COBS 9.4.7, Consumer Duty 2023, and MiFID II:
+
+| Requirement | Section in PDF |
+|-------------|----------------|
+| FCA Authorization | Regulatory Status |
+| FCA Registration Number | Header + Footer |
+| FSCS Coverage | Compensation Section |
+| Risk Warning | Highlighted Warning Box |
+| Complaints Procedure | Complaints Section |
+| FOS Reference | Complaints Section |
+| Cancellation Rights | Cancellation Section |
+| Document Retention (10 years) | Retention Notice |
+| Data Protection (GDPR) | Data Protection Section |
+| Client Signature | Signature Section |
+| Adviser Sign-off | Signature Section |
+
+### Benefits
+
+- **Transparency**: Easy comparison of changes between report versions
+- **Compliance**: All required legal disclosures automatically included in PDF
+- **Professional Output**: High-quality PDF suitable for client delivery
+- **Audit Trail**: Every version preserved and comparable
+- **Efficiency**: One-click PDF generation with all requirements

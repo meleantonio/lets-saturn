@@ -38,12 +38,18 @@ import {
   MessageSquare,
   Wand2,
   Trash2,
+  GitCompare,
+  Download,
+  Mail,
+  Send,
+  CheckCircle2,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { RecommendationSidebar } from '@/components/reports/RecommendationSidebar';
 import { SentenceWithRationale, ViewMode } from '@/components/reports/SentenceWithRationale';
 import { ReviewCommentPopover } from '@/components/reports/ReviewCommentPopover';
+import { VersionDiffView } from '@/components/reports/VersionDiffView';
 
 interface Report {
   id: string;
@@ -88,6 +94,8 @@ export default function ReportPage({
   const [commentDialogOpen, setCommentDialogOpen] = useState(false);
   const [pendingCommentSentence, setPendingCommentSentence] = useState<{ text: string; id: string; sectionId: string } | null>(null);
   const [incorporatingComments, setIncorporatingComments] = useState(false);
+  const [showDiffView, setShowDiffView] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   useEffect(() => {
     fetchReport();
@@ -289,6 +297,66 @@ export default function ReportPage({
   // Get comments for a specific section
   const getCommentsForSection = (sectionId: string) => {
     return reviewComments.filter((c) => c.sectionId === sectionId);
+  };
+
+  // Handle PDF download
+  const handleDownloadPdf = async () => {
+    if (!report) return;
+    
+    setDownloadingPdf(true);
+    try {
+      const response = await fetch(`/api/reports/${reportId}/pdf`);
+      
+      if (!response.ok) {
+        throw new Error('Failed to generate PDF');
+      }
+      
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      
+      // Get filename from Content-Disposition header or create one
+      const contentDisposition = response.headers.get('Content-Disposition');
+      let filename = `${report.client.name}_Suitability_Report.pdf`;
+      if (contentDisposition) {
+        const match = contentDisposition.match(/filename="(.+)"/);
+        if (match) {
+          filename = match[1];
+        }
+      }
+      
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Error downloading PDF:', error);
+      alert('Failed to download PDF');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  // Handle email to client
+  const handleEmailClient = () => {
+    if (!report) return;
+    
+    const subject = encodeURIComponent(`Your Suitability Report - ${report.title}`);
+    const body = encodeURIComponent(
+      `Dear ${report.client.name},\n\n` +
+      `Please find attached your suitability report regarding: ${report.title}\n\n` +
+      `This report outlines our recommendations based on our discussions and your financial circumstances. ` +
+      `Please review the document carefully, particularly the risks and important information sections.\n\n` +
+      `If you have any questions or would like to discuss any aspect of this report, please don't hesitate to contact us.\n\n` +
+      `Kind regards,\n` +
+      `Your Financial Adviser`
+    );
+    
+    // Note: mailto: links cannot attach files directly
+    // The user will need to manually attach the downloaded PDF
+    window.location.href = `mailto:?subject=${subject}&body=${body}`;
   };
 
   const renderSection = (sectionId: string, section: ReportSection) => {
@@ -556,6 +624,16 @@ export default function ReportPage({
             <Edit className="h-4 w-4 mr-2" />
             Edit
           </Button>
+          <div className="h-6 w-px bg-border mx-2" />
+          <Button
+            variant={showDiffView ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => setShowDiffView(!showDiffView)}
+            className={showDiffView ? 'bg-purple-600 hover:bg-purple-700' : ''}
+          >
+            <GitCompare className="h-4 w-4 mr-2" />
+            Compare Versions
+          </Button>
         </div>
 
         {/* Incorporate Comments Button - shown when there are review comments */}
@@ -629,8 +707,58 @@ export default function ReportPage({
         </Card>
       )}
 
+      {/* Send to Client Banner - shown when status is 'final' */}
+      {report.status === 'final' && !showDiffView && (
+        <Card className="mb-6 bg-gradient-to-r from-green-50 to-emerald-50 dark:from-green-950/30 dark:to-emerald-950/30 border-green-200 dark:border-green-800">
+          <CardContent className="py-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 rounded-full bg-green-100 dark:bg-green-900 flex items-center justify-center">
+                  <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-green-900 dark:text-green-100">Report Finalized</h3>
+                  <p className="text-sm text-green-700 dark:text-green-300">
+                    This report is ready to be sent to the client with all legal requirements included.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  onClick={handleDownloadPdf}
+                  disabled={downloadingPdf}
+                  className="bg-white dark:bg-gray-900 border-green-300 hover:border-green-400 hover:bg-green-50 dark:hover:bg-green-950"
+                >
+                  {downloadingPdf ? (
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4 mr-2" />
+                  )}
+                  Download PDF
+                </Button>
+                <Button
+                  onClick={handleEmailClient}
+                  className="bg-green-600 hover:bg-green-700 text-white"
+                >
+                  <Mail className="h-4 w-4 mr-2" />
+                  Email to Client
+                </Button>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Report Content */}
-      {sections.map(([id, section]) => renderSection(id, section))}
+      {showDiffView ? (
+        <VersionDiffView
+          versions={report.versions}
+          currentVersion={report.currentVersion}
+        />
+      ) : (
+        sections.map(([id, section]) => renderSection(id, section))
+      )}
 
       {/* Version History Dialog */}
       <Dialog open={showVersions} onOpenChange={setShowVersions}>
