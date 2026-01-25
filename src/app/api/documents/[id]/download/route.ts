@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { getSeededPrisma } from '@/lib/db';
 import { readFile, stat } from 'fs/promises';
 import { join } from 'path';
 
@@ -31,6 +31,7 @@ const CONTENT_TYPES: Record<string, string> = {
 // GET /api/documents/[id]/download - Download document file
 export async function GET(request: NextRequest, { params }: RouteParams) {
   try {
+    const prisma = await getSeededPrisma();
     const { id } = await params;
 
     // Get document metadata from database

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { getSeededPrisma } from '@/lib/db';
 import { parseDocument } from '@/lib/ai/parser';
 
 interface RouteParams {
@@ -9,6 +9,7 @@ interface RouteParams {
 // POST /api/clients/[id]/parse-all - Parse all unparsed documents for a client
 export async function POST(request: NextRequest, { params }: RouteParams) {
   try {
+    const prisma = await getSeededPrisma();
     const { id } = await params;
 
     // Check if API key is configured

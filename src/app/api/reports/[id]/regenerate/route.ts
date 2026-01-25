@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { getSeededPrisma } from '@/lib/db';
 import { regenerateSection, GenerateReportOptions, ClientData, RecommendationData, DocumentReference } from '@/lib/ai/generator';
 import { ReportContent } from '@/types';
 
@@ -10,6 +10,7 @@ interface RouteParams {
 // POST /api/reports/[id]/regenerate - Regenerate a specific section of the report
 export async function POST(request: NextRequest, { params }: RouteParams) {
   try {
+    const prisma = await getSeededPrisma();
     const { id } = await params;
     const body = await request.json();
     const { sectionId, additionalContext } = body;

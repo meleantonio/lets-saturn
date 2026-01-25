@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { getSeededPrisma } from '@/lib/db';
 import { parseDocument } from '@/lib/ai/parser';
 
 interface RouteParams {
@@ -9,6 +9,7 @@ interface RouteParams {
 // POST /api/documents/[id]/parse - Parse a document with AI
 export async function POST(request: NextRequest, { params }: RouteParams) {
   try {
+    const prisma = await getSeededPrisma();
     const { id } = await params;
 
     // Get the document

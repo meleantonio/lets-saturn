@@ -340,3 +340,76 @@ This feature enhances transparency by showing users exactly why each sentence wa
 - **Verification**: Easily identify which client data supports each statement
 - **Editing**: Helps advisers know what to modify or keep
 - **Compliance**: Creates an audit trail for FCA requirements
+
+---
+
+## Session Date: 25 January 2026 (Part 5)
+
+### Issue Fixed: Production database not showing demo data
+
+**Problem**: The deployed production build wasn't showing the fake customer data that was visible during local development (`npm run dev`).
+
+**Root Cause**: 
+1. The SQLite database (`dev.db`) is in `.gitignore` and not deployed
+2. The database seeding only ran locally via `npm run db:seed`
+3. Vercel's serverless functions have read-only filesystem (except `/tmp`)
+4. The production database was empty because seeding never occurred
+
+### Solution: Auto-seeding at API startup
+
+Implemented automatic database seeding that occurs when the first API request is made and the database is empty.
+
+**Changes Made:**
+
+1. **Created `src/lib/seed-data.ts`**
+   - Contains inline demo client data, sample documents, and sample reports
+   - Portable seed data that can be loaded without external file dependencies
+
+2. **Created `src/lib/auto-seed.ts`**
+   - `ensureSeeded()` function that checks if database is empty
+   - If empty, automatically seeds with demo data
+   - Thread-safe with seeding promise tracking
+
+3. **Updated `src/lib/db.ts`**
+   - Added `getSeededPrisma()` async function
+   - Returns the Prisma client after ensuring the database is seeded
+   - Uses global state to avoid re-seeding on every request
+
+4. **Updated all API routes** to use `getSeededPrisma()`:
+   - `/api/clients/route.ts`
+   - `/api/clients/[id]/route.ts`
+   - `/api/clients/[id]/parse-all/route.ts`
+   - `/api/documents/route.ts`
+   - `/api/documents/[id]/route.ts`
+   - `/api/documents/[id]/parse/route.ts`
+   - `/api/documents/[id]/download/route.ts`
+   - `/api/reports/route.ts`
+   - `/api/reports/[id]/route.ts`
+   - `/api/reports/[id]/regenerate/route.ts`
+
+### How It Works
+
+1. When the first API request hits any route that queries the database
+2. `getSeededPrisma()` is called instead of using the raw Prisma client
+3. It checks if `globalForPrisma.isSeeded` is true
+4. If not, it calls `ensureSeeded()` which:
+   - Checks if any clients exist in the database
+   - If database is empty, seeds it with the 5 demo clients
+   - Also creates sample documents and reports
+5. Sets `globalForPrisma.isSeeded = true` to avoid checking on future requests
+6. Returns the Prisma client for use in the API route
+
+### Benefits
+
+- **Zero-config deployment**: Production works immediately without manual seeding
+- **Development unchanged**: Local development still works as before
+- **Idempotent**: Safe to call multiple times, only seeds once
+- **Serverless compatible**: Works in Vercel's serverless environment
+
+### Files Created
+- `src/lib/seed-data.ts` - Inline seed data for auto-seeding
+- `src/lib/auto-seed.ts` - Auto-seeding utility
+
+### Files Modified
+- `src/lib/db.ts` - Added `getSeededPrisma()` function
+- All API routes (10 files) - Changed to use `getSeededPrisma()`

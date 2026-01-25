@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { getSeededPrisma } from '@/lib/db';
 import { generateReport, GenerateReportOptions, DocumentReference } from '@/lib/ai/generator';
 
 // POST /api/reports - Generate a new report
 export async function POST(request: NextRequest) {
   try {
+    const prisma = await getSeededPrisma();
     const body = await request.json();
     const {
       clientId,

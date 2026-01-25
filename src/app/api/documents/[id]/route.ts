@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { getSeededPrisma } from '@/lib/db';
 import { unlink } from 'fs/promises';
 import { join } from 'path';
 
@@ -10,6 +10,7 @@ interface RouteParams {
 // GET /api/documents/[id] - Get a single document
 export async function GET(request: NextRequest, { params }: RouteParams) {
   try {
+    const prisma = await getSeededPrisma();
     const { id } = await params;
     
     const document = await prisma.document.findUnique({
@@ -37,6 +38,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 // PUT /api/documents/[id] - Update document metadata
 export async function PUT(request: NextRequest, { params }: RouteParams) {
   try {
+    const prisma = await getSeededPrisma();
     const { id } = await params;
     const body = await request.json();
     const { category, description, parsedData, isParsed } = body;
@@ -72,6 +74,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 // DELETE /api/documents/[id] - Delete a document
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
+    const prisma = await getSeededPrisma();
     const { id } = await params;
 
     const document = await prisma.document.findUnique({ where: { id } });
