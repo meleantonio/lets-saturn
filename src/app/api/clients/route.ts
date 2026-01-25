@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { getSeededPrisma } from '@/lib/db';
 
 // GET /api/clients - List all clients
 export async function GET() {
   try {
+    const prisma = await getSeededPrisma();
     const clients = await prisma.client.findMany({
       include: {
         documents: {
@@ -37,6 +38,7 @@ export async function GET() {
 // POST /api/clients - Create a new client
 export async function POST(request: NextRequest) {
   try {
+    const prisma = await getSeededPrisma();
     const body = await request.json();
     const { name, email, phone, address, dateOfBirth, notes } = body;
 

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { getSeededPrisma } from '@/lib/db';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -8,6 +8,7 @@ interface RouteParams {
 // GET /api/clients/[id] - Get a single client with all details
 export async function GET(request: NextRequest, { params }: RouteParams) {
   try {
+    const prisma = await getSeededPrisma();
     const { id } = await params;
     
     const client = await prisma.client.findUnique({
@@ -48,6 +49,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 // PUT /api/clients/[id] - Update a client
 export async function PUT(request: NextRequest, { params }: RouteParams) {
   try {
+    const prisma = await getSeededPrisma();
     const { id } = await params;
     const body = await request.json();
     const { name, email, phone, address, dateOfBirth, notes, status, profile } = body;
@@ -90,6 +92,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 // DELETE /api/clients/[id] - Delete a client
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
+    const prisma = await getSeededPrisma();
     const { id } = await params;
 
     const existingClient = await prisma.client.findUnique({

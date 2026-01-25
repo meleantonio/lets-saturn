@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { getSeededPrisma } from '@/lib/db';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -8,6 +8,7 @@ interface RouteParams {
 // GET /api/reports/[id] - Get a report with all versions
 export async function GET(request: NextRequest, { params }: RouteParams) {
   try {
+    const prisma = await getSeededPrisma();
     const { id } = await params;
 
     const report = await prisma.report.findUnique({
@@ -52,6 +53,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 // PUT /api/reports/[id] - Update report (creates new version)
 export async function PUT(request: NextRequest, { params }: RouteParams) {
   try {
+    const prisma = await getSeededPrisma();
     const { id } = await params;
     const body = await request.json();
     const { content, status, changes, createdBy } = body;
@@ -123,6 +125,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 // DELETE /api/reports/[id] - Delete a report
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
+    const prisma = await getSeededPrisma();
     const { id } = await params;
 
     const report = await prisma.report.findUnique({
